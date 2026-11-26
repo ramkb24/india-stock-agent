@@ -4,35 +4,46 @@ The agent explores a codebase (and optional design documents) with read-only
 tools, records evidence-backed privacy findings, and produces a Markdown report
 and a JSON report you can feed into a review tracker or CI gate.
 
+It runs on open-weight models such as Qwen through any OpenAI-compatible
+chat-completions server: Ollama, vLLM, LM Studio, llama.cpp server, SGLang,
+TGI, or a hosted endpoint. With a local server, no code leaves your machine.
+
 Usage:
+    ollama pull qwen3:32b
     python privacy_reviewer.py --target ../app --docs design.md dfd.txt \
         --jurisdictions "India DPDP Act 2023, GDPR" --out reports/
 
-The source code never leaves your machine except as the excerpts the agent
-chooses to read, which are sent to the Claude API.
+    # vLLM:  vllm serve Qwen/Qwen3-32B --enable-auto-tool-choice --tool-call-parser hermes
+    python privacy_reviewer.py --target ../app \
+        --base-url http://localhost:8000/v1 --model Qwen/Qwen3-32B
 """
 
 from __future__ import annotations
 
 import argparse
 import fnmatch
+import inspect
 import json
 import os
 import re
 import sys
+import typing
+import uuid
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 from typing import Literal
 
-import anthropic
-from anthropic import beta_tool
+from openai import OpenAI
+from pydantic import ConfigDict, Field, ValidationError, create_model
 
-MODEL = "claude-opus-5-5"
-MAX_TURNS = 120
-MAX_READ_LINES = 400
-MAX_SEARCH_HITS = 80
+DEFAULT_BASE_URL = os.environ.get("PRIVACY_REVIEWER_BASE_URL", "http://localhost:11434/v1")  # Ollama
+DEFAULT_MODEL = os.environ.get("PRIVACY_REVIEWER_MODEL", "qwen3:32b")
+MAX_TURNS = 150
+MAX_READ_LINES = 250          # kept modest so local models with 32K context don't overflow
+MAX_SEARCH_HITS = 60
 MAX_FILE_BYTES = 2_000_000
+KEEP_RECENT_MESSAGES = 8      # never elide the most recent messages when trimming history
 
 SKIP_DIRS = {
     ".git", "node_modules", "__pycache__", ".venv", "venv", "env", ".mypy_cache",
@@ -48,6 +59,59 @@ SECRET_GLOBS = [
 SECRET_ALLOW = {".env.example", ".env.sample", ".env.template"}
 
 SYSTEM_PROMPT = (Path(__file__).parent / "system_prompt.md").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# Tool definitions: plain Python functions -> OpenAI-style function schemas
+# --------------------------------------------------------------------------- #
+
+class Tool:
+    """Wrap a function as a tool: JSON schema from its signature, validation with pydantic.
+
+    Argument descriptions come from the "Args:" section of the docstring.
+    """
+
+    def __init__(self, fn):
+        self.fn = fn
+        self.name = fn.__name__
+        doc = inspect.getdoc(fn) or ""
+        head, _, args_part = doc.partition("Args:")
+        self.description = " ".join(head.split())
+        arg_docs = dict(re.findall(r"^\s*(\w+):\s*(.+?)(?=^\s*\w+:|\Z)", args_part, re.M | re.S))
+        hints = typing.get_type_hints(fn)
+        fields = {}
+        for p in inspect.signature(fn).parameters.values():
+            default = ... if p.default is inspect.Parameter.empty else p.default
+            fields[p.name] = (hints[p.name], Field(default, description=" ".join(arg_docs.get(p.name, "").split())))
+        self.args_model = create_model(f"{self.name}_args", __config__=ConfigDict(extra="ignore"), **fields)
+        self._list_fields = {n for n, f in self.args_model.model_fields.items()
+                             if typing.get_origin(f.annotation) is list}
+
+    def spec(self) -> dict:
+        schema = self.args_model.model_json_schema()
+        schema.pop("title", None)
+        for prop in schema.get("properties", {}).values():
+            prop.pop("title", None)
+        return {"type": "function", "function": {
+            "name": self.name, "description": self.description, "parameters": schema}}
+
+    def call(self, args: dict) -> str:
+        # Open-weight models sometimes send a list as a JSON string or a bare string; be forgiving.
+        args = dict(args)
+        for k, v in args.items():
+            if isinstance(v, str) and v.strip()[:1] in "[{":
+                try:
+                    args[k] = json.loads(v)
+                except json.JSONDecodeError:
+                    pass
+            if k in self._list_fields and isinstance(args[k], (str, dict)):
+                args[k] = [args[k]]
+        parsed = self.args_model.model_validate(args)
+        return str(self.fn(**{k: getattr(parsed, k) for k in self.args_model.model_fields}))
+
+
+def tool(fn) -> Tool:
+    return Tool(fn)
 
 Severity = Literal["critical", "high", "medium", "low", "info"]
 ControlId = Literal[
@@ -121,7 +185,7 @@ def _looks_binary(path: Path) -> bool:
 
 
 def build_tools(state: ReviewState):
-    @beta_tool
+    @tool
     def list_files(subdir: str = ".", pattern: str = "*") -> str:
         """List files under the review root, recursively, with sizes. Hidden secret files are marked [WITHHELD].
 
@@ -151,7 +215,7 @@ def build_tools(state: ReviewState):
             lines.extend(f"{name}" for name in state.docs)
         return "\n".join(lines) or "No files matched."
 
-    @beta_tool
+    @tool
     def read_file(path: str, start_line: int = 1, end_line: int = MAX_READ_LINES) -> str:
         """Read a text file (or a supplied design document) with line numbers. At most 400 lines per call.
 
@@ -176,7 +240,7 @@ def build_tools(state: ReviewState):
         more = f"\n... file has {len(text)} lines; continue from line {end + 1}." if end < len(text) else ""
         return f"{path} (lines {start}-{end} of {len(text)})\n{body}{more}"
 
-    @beta_tool
+    @tool
     def search_code(regex: str, glob: str = "*", case_insensitive: bool = True) -> str:
         """Search all readable text files for a regular expression. Returns file:line: text, up to 80 hits.
 
@@ -208,7 +272,7 @@ def build_tools(state: ReviewState):
                         return "\n".join(hits) + "\n... more hits; narrow the regex or glob."
         return "\n".join(hits) or "No matches."
 
-    @beta_tool
+    @tool
     def record_finding(
         title: str,
         control_id: ControlId,
@@ -249,7 +313,7 @@ def build_tools(state: ReviewState):
         })
         return f"Recorded {fid}."
 
-    @beta_tool
+    @tool
     def finish_review(
         system_summary: str,
         data_subjects: list[str],
@@ -294,10 +358,11 @@ def build_tools(state: ReviewState):
 # Agent loop
 # --------------------------------------------------------------------------- #
 
-def run_review(state: ReviewState, jurisdictions: str, context: str, effort: str, verbose: bool) -> None:
-    client = anthropic.Anthropic()
+def run_review(state: ReviewState, jurisdictions: str, context: str, llm: dict, verbose: bool) -> None:
+    client = OpenAI(base_url=llm["base_url"], api_key=llm["api_key"] or "not-needed", timeout=llm["timeout"])
     tools = build_tools(state)
     by_name = {t.name: t for t in tools}
+    specs = [t.spec() for t in tools]
 
     doc_note = (
         "Design documents supplied: " + ", ".join(state.docs) if state.docs
@@ -309,73 +374,133 @@ def run_review(state: ReviewState, jurisdictions: str, context: str, effort: str
         f"Jurisdictions and frameworks in scope: {jurisdictions}\n"
         f"{doc_note}\n"
         f"Additional context from the system owner: {context or 'none'}\n\n"
-        "Start by listing the files."
+        "Work only through tool calls. Start by calling list_files."
     )
-    messages: list = [{"role": "user", "content": kickoff}]
-    nudged = False
+    messages: list[dict] = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "user", "content": kickoff},
+    ]
+    tool_names_by_id: dict[str, str] = {}
+    nudges = 0
 
     for turn in range(1, MAX_TURNS + 1):
-        with client.beta.messages.stream(
-            model=MODEL,
-            max_tokens=64000,
-            system=SYSTEM_PROMPT,
-            tools=[t.to_dict() for t in tools],
-            messages=messages,
-            thinking={"type": "adaptive"},
-            output_config={"effort": effort},
-            cache_control={"type": "ephemeral"},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-        ) as stream:
-            response = stream.get_final_message()
+        _trim_history(messages, tool_names_by_id, llm["max_context_chars"])
+        extra = {"max_tokens": llm["max_tokens"]} if llm["max_tokens"] else {}
+        resp = client.chat.completions.create(
+            model=llm["model"], messages=messages, tools=specs, tool_choice="auto",
+            temperature=llm["temperature"], **extra,
+        )
+        choice = resp.choices[0]
+        msg = choice.message
+        raw_text = msg.content or ""
+        text = _strip_thinking(raw_text)
 
-        if response.stop_reason == "refusal":
-            details = response.stop_details
-            raise RuntimeError(f"The model declined to continue: {getattr(details, 'explanation', None)}")
+        calls = [(tc.id or _new_id(), tc.function.name, tc.function.arguments) for tc in (msg.tool_calls or [])]
+        if not calls:
+            # Some servers don't parse Qwen/Hermes-style tool calls out of the text; do it here.
+            calls = [(_new_id(), name, args) for name, args in _parse_text_tool_calls(raw_text)]
+            if calls:
+                text = _TEXT_TOOL_CALL.sub("", text).strip()
 
-        messages.append({"role": "assistant", "content": response.content})
-        tool_uses = [b for b in response.content if b.type == "tool_use"]
+        assistant: dict = {"role": "assistant", "content": text}
+        if calls:
+            assistant["tool_calls"] = [
+                {"id": cid, "type": "function", "function": {"name": name, "arguments": _as_json_text(args)}}
+                for cid, name, args in calls
+            ]
+        messages.append(assistant)
 
         if verbose:
-            for b in response.content:
-                if b.type == "text" and b.text.strip():
-                    print(f"[agent] {b.text.strip()[:300]}", file=sys.stderr)
-                elif b.type == "tool_use":
-                    print(f"[tool]  {b.name} {json.dumps(b.input)[:160]}", file=sys.stderr)
+            if text:
+                print(f"[agent] {text[:300]}", file=sys.stderr)
+            for _, name, args in calls:
+                print(f"[tool]  {name} {_as_json_text(args)[:160]}", file=sys.stderr)
 
-        if response.stop_reason == "max_tokens" and not tool_uses:
-            messages.append({"role": "user", "content": "Your reply was cut off. Continue, keeping replies shorter."})
-            continue
-
-        if not tool_uses:
+        if not calls:
             if state.result is not None:
                 return
-            if nudged:
-                raise RuntimeError("The agent stopped without calling finish_review.")
-            nudged = True
+            if nudges >= 3:
+                raise RuntimeError("The model stopped without calling finish_review.")
+            nudges += 1
+            recorded = "; ".join(f"{f['id']} {f['title']}" for f in state.findings) or "none yet"
+            cut = " Your last reply was cut off; keep replies short." if choice.finish_reason == "length" else ""
             messages.append({"role": "user", "content": (
-                "You have not submitted the review. Record any remaining findings with record_finding, "
-                "then call finish_review."
+                f"You have not submitted the review.{cut} Findings recorded so far: {recorded}. "
+                "Continue the review with tool calls, record any remaining findings with record_finding, "
+                "then call finish_review. Do not write the report as text."
             )})
             continue
 
-        results = []
-        for tu in tool_uses:
-            tool = by_name.get(tu.name)
+        for cid, name, args in calls:
+            tool_names_by_id[cid] = name
             try:
-                if tool is None:
-                    raise ValueError(f"Unknown tool {tu.name}")
-                output = tool.call(tu.input)
-                results.append({"type": "tool_result", "tool_use_id": tu.id, "content": str(output)})
+                t = by_name.get(name)
+                if t is None:
+                    raise ValueError(f"Unknown tool '{name}'. Available: {', '.join(by_name)}")
+                parsed_args = args if isinstance(args, dict) else json.loads(args or "{}")
+                output = t.call(parsed_args)
+            except json.JSONDecodeError as exc:
+                output = f"Error: arguments were not valid JSON ({exc}). Call the tool again with valid JSON."
+            except ValidationError as exc:
+                output = f"Error: invalid arguments for {name}: {exc.errors(include_url=False)}. Fix them and retry."
             except Exception as exc:  # report tool errors to the model rather than crashing
-                results.append({"type": "tool_result", "tool_use_id": tu.id,
-                                "content": f"Error: {exc}", "is_error": True})
-        messages.append({"role": "user", "content": results})
+                output = f"Error: {exc}"
+            messages.append({"role": "tool", "tool_call_id": cid, "content": output})
 
-        if state.result is not None and all(tu.name == "finish_review" for tu in tool_uses):
+        if state.result is not None:
             return
 
     raise RuntimeError(f"Review did not finish within {MAX_TURNS} turns.")
+
+
+_THINK = re.compile(r"<think>.*?</think>", re.S)
+_TEXT_TOOL_CALL = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+
+
+def _strip_thinking(text: str) -> str:
+    """Drop Qwen-style <think> blocks; they should not be fed back into the history."""
+    text = _THINK.sub("", text)
+    if "</think>" in text:  # opening tag was in the chat template, not the output
+        text = text.split("</think>", 1)[1]
+    return text.strip()
+
+
+def _parse_text_tool_calls(text: str) -> list[tuple[str, dict]]:
+    out = []
+    for blob in _TEXT_TOOL_CALL.findall(_THINK.sub("", text)):
+        try:
+            obj = json.loads(blob)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and "name" in obj:
+            out.append((obj["name"], obj.get("arguments") or obj.get("parameters") or {}))
+    return out
+
+
+def _as_json_text(args) -> str:
+    return args if isinstance(args, str) else json.dumps(args)
+
+
+def _new_id() -> str:
+    return f"call_{uuid.uuid4().hex[:12]}"
+
+
+def _trim_history(messages: list[dict], names: dict[str, str], budget: int) -> None:
+    """Keep the conversation within the model's context by eliding old exploration output.
+
+    Findings live in ReviewState, so dropping old file reads loses nothing the report needs.
+    """
+    def size() -> int:
+        return sum(len(m.get("content") or "") + len(json.dumps(m.get("tool_calls", ""))) for m in messages)
+
+    if size() <= budget:
+        return
+    for m in messages[2:-KEEP_RECENT_MESSAGES]:
+        if m["role"] == "tool" and names.get(m["tool_call_id"]) in {"list_files", "read_file", "search_code"} \
+                and not m["content"].startswith("[elided"):
+            m["content"] = "[elided to save context: re-run the tool if you still need this output]"
+            if size() <= budget:
+                return
 
 
 # --------------------------------------------------------------------------- #
@@ -450,7 +575,20 @@ def main() -> int:
     ap.add_argument("--jurisdictions", default="India DPDP Act 2023 & DPDP Rules 2025, GDPR, ISO/IEC 27701",
                     help="Laws and frameworks in scope.")
     ap.add_argument("--context", default="", help="Free-text context from the system owner (users, deployment, region).")
-    ap.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
+    ap.add_argument("--base-url", default=DEFAULT_BASE_URL,
+                    help="OpenAI-compatible endpoint. Ollama: http://localhost:11434/v1, vLLM: http://localhost:8000/v1, "
+                         "LM Studio: http://localhost:1234/v1. Env: PRIVACY_REVIEWER_BASE_URL.")
+    ap.add_argument("--model", default=DEFAULT_MODEL,
+                    help="Model name as the server knows it, e.g. qwen3:32b, qwen3-coder:30b, Qwen/Qwen3-32B. "
+                         "Env: PRIVACY_REVIEWER_MODEL.")
+    ap.add_argument("--api-key", default=os.environ.get("PRIVACY_REVIEWER_API_KEY", ""),
+                    help="Only for servers that need one. Env: PRIVACY_REVIEWER_API_KEY.")
+    ap.add_argument("--temperature", type=float, default=0.2)
+    ap.add_argument("--max-tokens", type=int, default=8192, help="Max tokens per model reply (0 = server default).")
+    ap.add_argument("--max-context-chars", type=int, default=90_000,
+                    help="Trim old file reads once the history passes this size. ~90K chars fits a 32K-token "
+                         "context; raise it for 128K-context deployments.")
+    ap.add_argument("--timeout", type=float, default=900, help="Seconds to wait for one model reply.")
     ap.add_argument("--out", default="privacy_review_output", help="Directory for the reports.")
     ap.add_argument("--fail-on", default="none", choices=["none", "fail", "conditions"],
                     help="Exit non-zero for CI: on a 'fail' gate, or on any gate other than 'pass'.")
@@ -468,12 +606,14 @@ def main() -> int:
         docs[f"doc:{p.name}"] = p
 
     state = ReviewState(root=root, docs=docs)
-    run_review(state, args.jurisdictions, args.context, args.effort, args.verbose)
+    llm = {"base_url": args.base_url, "model": args.model, "api_key": args.api_key, "temperature": args.temperature,
+           "max_tokens": args.max_tokens, "max_context_chars": args.max_context_chars, "timeout": args.timeout}
+    run_review(state, args.jurisdictions, args.context, llm, args.verbose)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
     report = {"system": root.name, "date": date.today().isoformat(), "jurisdictions": args.jurisdictions,
-              "model": MODEL, "files_read": sorted(state.files_read), "findings": state.findings, **(state.result or {})}
+              "model": args.model, "files_read": sorted(state.files_read), "findings": state.findings, **(state.result or {})}
     (out_dir / "privacy_review.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     (out_dir / "privacy_review.md").write_text(render_markdown(state, args.jurisdictions), encoding="utf-8")
 
