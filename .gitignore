@@ -1,2 +1,4 @@
 .env
 .env
+privacy_review_output/
+__pycache__/
