@@ -62,7 +62,6 @@ OLLAMA_CONTEXT_LENGTH=32768 ollama serve
 
 ```bash
 python privacy_review_agent/privacy_reviewer.py --target . -v \
-  --model qwen3:32b \
   --context "Telegram bot for retail investors in India; hosted on AWS ap-south-1" \
   --out privacy_review_output
 ```
