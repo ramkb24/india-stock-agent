@@ -38,7 +38,7 @@ from openai import OpenAI
 from pydantic import ConfigDict, Field, ValidationError, create_model
 
 DEFAULT_BASE_URL = os.environ.get("PRIVACY_REVIEWER_BASE_URL", "http://localhost:11434/v1")  # Ollama
-DEFAULT_MODEL = os.environ.get("PRIVACY_REVIEWER_MODEL", "qwen3:32b")
+DEFAULT_MODEL = os.environ.get("PRIVACY_REVIEWER_MODEL", "auto")
 MAX_TURNS = 150
 MAX_READ_LINES = 250          # kept modest so local models with 32K context don't overflow
 MAX_SEARCH_HITS = 60
@@ -59,6 +59,80 @@ SECRET_GLOBS = [
 SECRET_ALLOW = {".env.example", ".env.sample", ".env.template"}
 
 SYSTEM_PROMPT = (Path(__file__).parent / "system_prompt.md").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------- #
+# Model auto-selection for local machines
+# --------------------------------------------------------------------------- #
+
+# (minimum RAM in GB, Ollama tag, note). Sizes are 4-bit quantised weights plus room for a 32K context.
+# On Apple Silicon the GPU can use roughly two thirds to three quarters of unified memory.
+MODEL_TIERS = [
+    (48, "qwen3:32b", "dense 32B: the most careful reviewer that fits a single machine"),
+    (32, "qwen3:30b", "30B mixture-of-experts (3B active): near-32B quality, fast on Apple Silicon"),
+    (24, "qwen3:14b", "14B: workable, expect some missed findings"),
+    (8, "qwen3:8b", "8B: minimum viable; use only for a first pass"),
+]
+
+
+def _total_ram_gb() -> float | None:
+    try:
+        if sys.platform == "darwin":
+            import subprocess
+            return int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True)) / 2**30
+        if sys.platform.startswith("linux"):
+            for line in open("/proc/meminfo"):
+                if line.startswith("MemTotal:"):
+                    return int(line.split()[1]) / 2**20
+        if sys.platform == "win32":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("l", ctypes.c_ulong), ("m", ctypes.c_ulong), ("t", ctypes.c_ulonglong),
+                            ("a", ctypes.c_ulonglong), ("pt", ctypes.c_ulonglong), ("pa", ctypes.c_ulonglong),
+                            ("vt", ctypes.c_ulonglong), ("va", ctypes.c_ulonglong), ("e", ctypes.c_ulonglong)]
+            ms = MS(); ms.l = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+            return ms.t / 2**30
+    except Exception:
+        return None
+    return None
+
+
+def _ollama_models(base_url: str) -> list[str] | None:
+    """Names of models installed in Ollama, or None if the server isn't Ollama / isn't reachable."""
+    import urllib.request
+    root = base_url.rstrip("/").removesuffix("/v1")
+    try:
+        with urllib.request.urlopen(f"{root}/api/tags", timeout=3) as r:
+            return [m["name"] for m in json.load(r).get("models", [])]
+    except Exception:
+        return None
+
+
+def choose_model(base_url: str) -> tuple[str, str]:
+    """Pick the best Qwen model this machine can run. Returns (model, explanation)."""
+    ram = _total_ram_gb()
+    if ram is None:
+        return "qwen3:14b", "could not read system memory; defaulting to qwen3:14b"
+    # Machines report slightly less than their nominal size (a 16 GB box shows ~15.7 GB).
+    fitting = [(tag, note) for need, tag, note in MODEL_TIERS if ram >= need * 0.93]
+    if not fitting:
+        raise SystemExit(f"This machine has {ram:.0f} GB RAM; a privacy review needs at least 8 GB for qwen3:8b. "
+                         "Use --base-url to point at a bigger server.")
+    best, note = fitting[0]
+    installed = _ollama_models(base_url)
+    if installed is not None:
+        names = {n.removesuffix(":latest") for n in installed}
+        for tag, n in fitting:
+            if tag in names:
+                if tag != best:
+                    note = f"{n}. {best} would fit better: ollama pull {best}"
+                    return tag, f"{ram:.0f} GB RAM; using installed {tag} ({note})"
+                return tag, f"{ram:.0f} GB RAM; using installed {tag} ({n})"
+        raise SystemExit(f"{ram:.0f} GB RAM: the best fit is {best} ({note}). Install it first:\n"
+                         f"    ollama pull {best}\nthen run this command again.")
+    return best, f"{ram:.0f} GB RAM; chose {best} ({note})"
 
 
 # --------------------------------------------------------------------------- #
@@ -579,7 +653,8 @@ def main() -> int:
                     help="OpenAI-compatible endpoint. Ollama: http://localhost:11434/v1, vLLM: http://localhost:8000/v1, "
                          "LM Studio: http://localhost:1234/v1. Env: PRIVACY_REVIEWER_BASE_URL.")
     ap.add_argument("--model", default=DEFAULT_MODEL,
-                    help="Model name as the server knows it, e.g. qwen3:32b, qwen3-coder:30b, Qwen/Qwen3-32B. "
+                    help="'auto' (default) picks the best Qwen for this machine's memory; or a name the server knows, "
+                         "e.g. qwen3:32b, qwen3:30b, Qwen/Qwen3-32B. "
                          "Env: PRIVACY_REVIEWER_MODEL.")
     ap.add_argument("--api-key", default=os.environ.get("PRIVACY_REVIEWER_API_KEY", ""),
                     help="Only for servers that need one. Env: PRIVACY_REVIEWER_API_KEY.")
@@ -606,6 +681,9 @@ def main() -> int:
         docs[f"doc:{p.name}"] = p
 
     state = ReviewState(root=root, docs=docs)
+    if args.model == "auto":
+        args.model, why = choose_model(args.base_url)
+        print(f"Model: {why}", file=sys.stderr)
     llm = {"base_url": args.base_url, "model": args.model, "api_key": args.api_key, "temperature": args.temperature,
            "max_tokens": args.max_tokens, "max_context_chars": args.max_context_chars, "timeout": args.timeout}
     run_review(state, args.jurisdictions, args.context, llm, args.verbose)

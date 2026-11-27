@@ -48,8 +48,10 @@ pip install -r privacy_review_agent/requirements.txt
 
 ### Option A: Ollama (simplest)
 
+Run the agent once and it tells you which model to pull for your machine, for example:
+
 ```bash
-ollama pull qwen3:32b
+ollama pull qwen3:30b
 ```
 
 Ollama's default context window is too small for a code review. Start the server with a larger one:
@@ -91,15 +93,19 @@ Settings can also come from `PRIVACY_REVIEWER_BASE_URL`, `PRIVACY_REVIEWER_MODEL
 
 ### Choosing a model
 
-The agent depends on reliable tool calling and long-context reading. In rough order of quality:
+By default (`--model auto`) the agent reads this machine's memory, picks the best Qwen that fits,
+and uses it if Ollama has it installed. If not, it tells you which `ollama pull` to run.
 
-- `qwen3:235b-a22b` / `Qwen3-235B-A22B`: best results, needs a multi-GPU server.
-- `qwen3:32b` (default) or `qwen3-coder:30b`: good balance; ~20 GB VRAM at 4-bit.
-- `qwen3:14b`: workable on a 16 GB GPU; expect more missed findings.
-- Below 8B parameters, tool calling and judgement are too unreliable for a review.
+| Memory (Mac unified / PC RAM) | Model chosen | Notes |
+|---|---|---|
+| 48 GB or more | `qwen3:32b` | Dense 32B; the most careful reviewer on one machine |
+| 32 GB | `qwen3:30b` | Mixture-of-experts, 3B active; near-32B quality and fast on Apple Silicon |
+| 24 GB | `qwen3:14b` | Workable; expect some missed findings |
+| 8–16 GB | `qwen3:8b` | First pass only; have a person check the result |
 
-If the model supports a 128K context, raise `--max-context-chars` (e.g. `300000`) so the agent keeps
-more of what it has read.
+To use a specific model, pass `--model qwen3:32b` (or whatever your server calls it). For the best
+results, run `Qwen3-235B-A22B` on a GPU server with vLLM. If the model supports a 128K context, raise
+`--max-context-chars` (for example to `300000`) so the agent keeps more of what it has read.
 
 ### Options
 
