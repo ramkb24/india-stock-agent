@@ -1,0 +1,22 @@
+export type QualityName = 'low' | 'medium' | 'high';
+export interface Quality {
+  maxDpr: number; minDpr: number;
+  reflections: boolean; shadows: number; streetLights: number; bloom: boolean; physicalPaint: boolean; far: number;
+}
+export const QUALITY: Record<QualityName, Quality> = {
+  low:    { maxDpr: 1,   minDpr: 0.6, reflections: false, shadows: 0,    streetLights: 0, bloom: false, physicalPaint: false, far: 700 },
+  medium: { maxDpr: 1.5, minDpr: 0.8, reflections: true,  shadows: 1024, streetLights: 1, bloom: false, physicalPaint: true,  far: 1100 },
+  high:   { maxDpr: 2,   minDpr: 1,   reflections: true,  shadows: 2048, streetLights: 2, bloom: true,  physicalPaint: true,  far: 1500 },
+};
+
+/** Reasonable first guess; the adaptive resolution controller handles the rest. */
+export function detectQuality(): QualityName {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return 'low';
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  if (/swiftshader|llvmpipe|software/i.test(name)) return 'low';
+  if (matchMedia('(pointer: coarse)').matches) return (navigator.hardwareConcurrency ?? 4) >= 4 ? 'medium' : 'low';
+  return /intel/i.test(name) ? 'medium' : 'high';
+}
