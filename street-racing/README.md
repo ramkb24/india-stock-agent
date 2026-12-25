@@ -20,7 +20,7 @@ Vite prints a local address and a network address. Open the network one on an iP
 
 | Command | Does |
 | --- | --- |
-| `npm test` | Drives the real physics headlessly: handling, every circuit with computer drivers, lap counting, difficulty and grip |
+| `npm test` | Drives the real physics headlessly: handling, every circuit with computer drivers, lap counting, difficulty, grip and easy driving |
 | `npm run build` | Type-checks and builds `client/dist` |
 | `npm run build:single` | Also folds the build into one HTML file, `client/dist-single/index.html` |
 

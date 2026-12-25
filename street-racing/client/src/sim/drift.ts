@@ -20,9 +20,9 @@ export class DriftScore {
     this.angle = Math.abs(car.slip) * 57.2958;
     this.active = grounded && car.speed > 7 && this.angle > 12 && this.angle < 100 && car.drift > 0.4;
 
-    // Nitro: slides fill it quickest, speed fills it steadily, cruising barely at all.
+    // Nitro: slides fill it quickest, speed fills it steadily, cruising slowly.
     if (!car.boosting) {
-      const rate = this.active ? 0.09 + this.angle * 0.0016 : 0.012 + 0.03 * clamp((car.speed - 25) / 30, 0, 1);
+      const rate = this.active ? 0.09 + this.angle * 0.0016 : 0.045 + 0.035 * clamp((car.speed - 25) / 30, 0, 1);
       car.nitro = Math.min(1, car.nitro + rate * dt);
     }
 

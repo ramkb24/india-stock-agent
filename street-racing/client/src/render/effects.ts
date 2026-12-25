@@ -148,7 +148,7 @@ class Flames {
     const p = Math.max(this.level, this.pop * 0.8), u = this.mat.uniforms;
     this.group.visible = p > 0.02;
     u.t.value += dt; u.power.value = p; u.nitro.value = this.level > this.pop * 0.5 ? 1 : 0;
-    for (const c of this.cones) c.scale.set(1.2, 1.2, (0.35 + this.level * 0.95) * (0.82 + Math.random() * 0.36));
+    for (const c of this.cones) c.scale.set(1.2 + this.level * 0.5, 1.2 + this.level * 0.5, (0.35 + this.level * 1.5) * (0.82 + Math.random() * 0.36));
     return this.level;
   }
   dispose() { this.geo.dispose(); this.mat.dispose(); }

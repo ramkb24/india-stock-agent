@@ -1,11 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CITIES, CURB, generateCity, nearestRoad, type City, type CityId } from './city';
 import { DriftScore, type DriftEvent } from './drift';
+import { Assist } from './assist';
 import { Driver, type Difficulty } from './driver';
 import { Race, gridSlot, type Entrant } from './race';
 import { Track, Tracker } from './track';
 import { v3, yawQuat, type Q4, type V3 } from './math';
-import { GRAVITY, KESTREL, Vehicle, type DriveInput } from './vehicle';
+import { GRAVITY, KESTREL, KESTREL_RS, Vehicle, type DriveInput } from './vehicle';
 
 export const STEP = 1 / 120;
 
@@ -26,6 +27,7 @@ export class Simulation {
   race: Race | null = null;
   /** Supplies positions for cars driven on other devices. */
   remotePose: ((e: Entrant, dt: number) => { p: V3; q: Q4 } | null) | null = null;
+  easy = false; private assist: Assist | null = null; private assistFor: unknown = null;
   grip = 1;
   /** Free roam starts on the waterfront, facing up the long straight. */
   readonly spawn: { x: number; z: number; yaw: number };
@@ -38,7 +40,7 @@ export class Simulation {
     this.city = generateCity(cityId);
     const r = this.city.ring; this.spawn = { x: r.half - 5, z: -(r.half - r.radius) + 60, yaw: 0 };
     this.buildColliders();
-    this.car = new Vehicle(this.world, KESTREL, this.spawn.x, this.spawn.z, this.spawn.yaw);
+    this.car = new Vehicle(this.world, KESTREL_RS, this.spawn.x, this.spawn.z, this.spawn.yaw);
     this.world.step(); // builds the query structures used by the wheel rays
     this.prev = this.curr = this.pose(this.car);
   }
@@ -69,6 +71,11 @@ export class Simulation {
 
   fixedStep(input: DriveInput) {
     const race = this.race;
+    this.car.steady = this.easy ? 1 : 0;
+    if (this.easy && !(race && (race.clock < 0 || race.you.time !== null))) {
+      if (!this.assist || this.assistFor !== race) { this.assist = new Assist(race?.track ?? null, this.grip); this.assistFor = race; }
+      input = this.assist.apply(input, this.car, race?.you.tracker ?? null, STEP);
+    }
     if (race) for (const e of race.entrants) {
       if (e.remote) {
         const at = this.remotePose?.(e, STEP);

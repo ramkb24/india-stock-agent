@@ -7,7 +7,7 @@ export const touch = { left: false, right: false, wheel: 0, throttle: false, bra
 export const actions = { reset: () => {} };
 
 const keys = new Set<string>();
-const DRIVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'];
+const DRIVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight', 'KeyN'];
 const down = (...c: string[]) => c.some((k) => keys.has(k));
 let tilt = 0, tiltOn = false;
 let padPrev: boolean[] = [];
@@ -70,7 +70,7 @@ export function readInput(): DriveInput {
   let throttle = down('KeyW', 'ArrowUp') || touch.throttle ? 1 : 0;
   let brake = down('KeyS', 'ArrowDown') || touch.brake ? 1 : 0;
   let handbrake = down('Space') || touch.handbrake;
-  let nitro = down('ShiftLeft', 'ShiftRight') || touch.nitro;
+  let nitro = down('ShiftLeft', 'ShiftRight', 'KeyN') || touch.nitro;
   if (s.touch) {
     if (s.steering === 'buttons') steer += ((touch.right ? 1 : 0) - (touch.left ? 1 : 0)) * Math.min(1, 0.85 * s.sensitivity);
     else if (s.steering === 'wheel') steer += touch.wheel * s.sensitivity;

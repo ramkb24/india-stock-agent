@@ -68,7 +68,7 @@ export class Game {
 
   private e: Scenery; private sky: Sky; private rain: ReturnType<typeof buildPrecipitation>;
   private rivals = new Map<string, CarView>(); private track: TrackView | null = null; private called: Turn | null = null; private lastTurnDistance = 0;
-  private finishing = 0;
+  private finishing = 0; private tankFull = true;
 
   constructor(readonly sim: Simulation, private gl: THREE.WebGLRenderer, private scene: THREE.Scene, private cam: THREE.PerspectiveCamera, quality: QualityName, time: TimeOfDay, weather: Weather) {
     this.q = QUALITY[quality]; const e = (this.e = scenery(time, weather));
@@ -149,8 +149,9 @@ export class Game {
     this.quat.set(q0.x, q0.y, q0.z, q0.w).slerp(this.quat1.set(q1.x, q1.y, q1.z, q1.w), a);
     this.car.root.position.copy(this.pos); this.car.root.quaternion.copy(this.quat);
     if (moving) this.car.update(sim.car, dt);
-    const look = s.paint + s.livery;
-    if (this.paint !== look) { this.paint = look; this.car.setPaint(s.paint, s.livery); }
+    this.sim.easy = s.help === 'easy';
+    const look = s.paint + s.livery + s.glow;
+    if (this.paint !== look) { this.paint = look; this.car.setPaint(s.paint, s.livery, s.glow); }
 
     let nearest = Infinity, near: (typeof sim.others)[number] | null = null;
     for (const o of sim.others) {
@@ -170,6 +171,7 @@ export class Game {
     for (const e of sim.events.splice(0)) {
       if (e.type === 'banked') { shout(`+${e.points.toLocaleString('en')}`); audio.bank(); if (e.points > 4000) commentary.drift(); } else shout('Drift lost', false);
     }
+    const full = sim.car.nitro > 0.98; if (full && !this.tankFull && driving) shout('Nitro full'); if (full || sim.car.nitro < 0.7) this.tankFull = full;
     if (moving) this.boost = this.fx.update(sim.car, dt, this.gl.domElement.height, this.cam.fov);
     audio.update(sim.car, dt);
     if (driving && this.boost > 0.5) buzz(18, 0.25);
@@ -183,7 +185,7 @@ export class Game {
     telemetry.redline = sim.car.spec.redline; telemetry.nitro = sim.car.nitro; telemetry.boosting = sim.car.boosting;
     const d = sim.drift, t = telemetry.drift;
     t.points = d.points; t.multiplier = d.multiplier; t.window = d.window; t.angle = d.angle; t.active = d.active; t.total = d.total;
-    if (this.blur) { this.blur.uniforms.amount.value = s.phase === 'driving' ? this.boost * 0.13 + clamp((telemetry.speed - 45) / 40, 0, 1) * 0.05 : 0; this.blur.enabled = this.blur.uniforms.amount.value > 0.004; }
+    if (this.blur) { this.blur.uniforms.amount.value = s.phase === 'driving' ? this.boost * 0.19 + clamp((telemetry.speed - 45) / 40, 0, 1) * 0.05 : 0; this.blur.enabled = this.blur.uniforms.amount.value > 0.004; }
 
     if (this.composer) this.composer.render(dt); else this.gl.render(this.scene, this.cam);
     this.fx.after();
@@ -229,7 +231,7 @@ export class Game {
     const fresh = this.camPos.x === Infinity;
     // Nitro: the car surges ahead of the camera. Drift: swing wide to show the flank.
     this.sway += (clamp(car.slip, -0.8, 0.8) * car.drift - this.sway) * damp(3.5, dt);
-    const back = rig.back + fast * 0.9 + this.boost * 0.7 + Math.abs(this.sway) * 0.7, sin = Math.sin(this.camYaw), cos = Math.cos(this.camYaw);
+    const back = rig.back + fast * 0.9 + this.boost * 1.15 + Math.abs(this.sway) * 0.7, sin = Math.sin(this.camYaw), cos = Math.cos(this.camYaw);
     const goal = new THREE.Vector3(pos.x - sin * back + cos * this.sway * 1.1, pos.y + rig.up - 0.46, pos.z - cos * back - sin * this.sway * 1.1);
     const eye = new THREE.Vector3(pos.x, pos.y + 1.0, pos.z);
     const dir = goal.clone().sub(eye), dist = dir.length(); dir.divideScalar(dist || 1);
@@ -238,7 +240,7 @@ export class Game {
     if (fresh) this.camPos.copy(goal);
     else { this.camPos.x = goal.x; this.camPos.z = goal.z; this.camPos.y += (goal.y - this.camPos.y) * damp(12, dt); }
     this.look.set(pos.x + sin * rig.ahead, pos.y + rig.look - 0.3, pos.z + cos * rig.ahead);
-    let fov = rig.fov + fast * 17 + this.boost * 11;
+    let fov = rig.fov + fast * 17 + this.boost * 17;
 
     const position = this.camPos.clone(), target = this.look.clone();
     let bank = -this.sway * 0.045;

@@ -160,3 +160,10 @@ nav.row { flex-direction: row; align-items: center; gap: 26px; flex-wrap: wrap; 
 }
 @media (max-height: 480px) { nav button { font-size: 22px; } .menu:not(.paused) nav { display: grid; grid-template-columns: auto auto; column-gap: 34px; justify-content: start; } .menu:not(.paused) nav .go { grid-column: span 2; justify-self: start; } .foot { bottom: -14px; margin: 0 -20px -14px; padding: 8px 20px 10px; } h1, .big { font-size: 54px; } }
 @media (prefers-reduced-motion: reduce) { .count.hit { animation: fade 1s !important; } }
+
+/* Nitro: the button is its own gauge, filling from the bottom */
+.touchpads .nos { width: clamp(78px, 11vw, 116px); height: clamp(78px, 24vh, 112px); font-size: 22px; color: #fff; border: 3px solid #46aaff; background: linear-gradient(to top, rgba(30, 125, 255, .82) var(--fill, 100%), rgba(9, 12, 18, .55) var(--fill, 100%)); }
+.touchpads .nos.on { background: #bfe2ff; color: #06213f; }
+.touchpads .stack { align-items: center; }
+.bottle { position: absolute; right: calc(var(--sr) + 8px); bottom: calc(var(--sb) + clamp(170px, 30vh, 250px) + 6px); width: clamp(170px, 30vh, 250px); display: flex; align-items: center; gap: 10px; font-size: 18px; line-height: 1; text-shadow: 0 1px 6px #000; }
+.bottle i { flex: 1; height: 9px; background: linear-gradient(to right, #46aaff var(--fill, 100%), rgba(70, 170, 255, .2) var(--fill, 100%)); transform: skewX(-20deg); } .bottle.on i { filter: brightness(1.7); } .bottle span { color: var(--dim); }

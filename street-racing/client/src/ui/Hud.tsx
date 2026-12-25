@@ -19,9 +19,10 @@ export function Hud() {
   const speed = useRef<HTMLSpanElement>(null), gear = useRef<HTMLSpanElement>(null), rev = useRef<SVGPathElement>(null);
   const tank = useRef<SVGPathElement>(null), drift = useRef<HTMLDivElement>(null), pts = useRef<HTMLSpanElement>(null), mult = useRef<HTMLSpanElement>(null), bar = useRef<HTMLElement>(null), call = useRef<HTMLParagraphElement>(null), total = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLDivElement>(null), fps = useRef<HTMLSpanElement>(null);
+  const bottle = useRef<HTMLDivElement>(null);
   const sign = useRef<HTMLDivElement>(null), metres = useRef<HTMLSpanElement>(null), kind = useRef<HTMLSpanElement>(null), place = useRef<HTMLSpanElement>(null), lap = useRef<HTMLSpanElement>(null), time = useRef<HTMLSpanElement>(null), best = useRef<HTMLSpanElement>(null), count = useRef<HTMLDivElement>(null), wrong = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
-    let id = 0, seen = announce.id;
+    let nos: HTMLElement | null = null, id = 0, seen = announce.id;
     const tick = () => {
       id = requestAnimationFrame(tick);
       const t = telemetry;
@@ -31,6 +32,8 @@ export function Hud() {
       box.current?.classList.toggle('hot', t.rpm > t.redline * 0.9);
       tank.current?.setAttribute('stroke-dasharray', `${(NARC * t.nitro).toFixed(1)} 999`);
       box.current?.classList.toggle('boost', t.boosting);
+      nos ??= document.querySelector<HTMLElement>('.nos'); nos?.style.setProperty('--fill', `${Math.round(t.nitro * 100)}%`);
+      if (bottle.current) { bottle.current.style.setProperty('--fill', `${Math.round(t.nitro * 100)}%`); bottle.current.classList.toggle('on', t.boosting); }
       const r = t.race;
       if (r && sign.current && place.current && lap.current && time.current && count.current && wrong.current) {
         const T = r.turn, on = r.clock > -4.2 && !r.done && T.distance < Math.max(90, t.speed * 4.5), m = Math.round(T.distance / 10) * 10, away = units === 'mph' ? `${Math.round((T.distance * 3.281) / 25) * 25} ft` : `${m} m`;
@@ -75,6 +78,7 @@ export function Hud() {
       <div className="drift" ref={drift}><span ref={pts} /><span className="x" ref={mult} /><i><b ref={bar} /></i></div>
       <p className="call" ref={call} role="status" />
       <span className="total" ref={total} />
+      {!touch && <div className="bottle" ref={bottle}><b>Nitro</b><i /><span>Shift</span></div>}
       <div className="cluster" ref={box}>
         <svg viewBox="0 0 200 200" aria-hidden>
           <path className="tank" d={arc(NR, 0, 1)} /><path className="nitro" ref={tank} d={arc(NR, 0, 1)} />

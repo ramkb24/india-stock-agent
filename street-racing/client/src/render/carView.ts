@@ -138,19 +138,20 @@ const LIVERY = `#include <common>
 varying vec3 vP; uniform float livery, seed;
 float lh(vec2 p){ p += seed; return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 vec3 paintJob(vec3 base, vec3 p) {
-  float side = p.x > 0.0 ? 1.0 : 2.0;
   float s = p.z + p.y * 0.9;                                  // raked forward
-  vec2 cell = vec2(s * 3.2 + floor(p.y * 7.0) * 0.37, p.y * 7.0 + p.z * 0.5);
-  float torn = lh(floor(cell) + side);                        // broken shards
-  float tail = smoothstep(0.35, -1.5, p.z);
-  float shard = step(torn, tail * 0.62) * step(0.3, p.y) * step(p.y, 0.9) * step(0.55, abs(p.x));
+  // Blades sweeping back from the door, widening until they cover the tail
+  float q = (p.z + p.y * 1.25) * 1.9 + seed * 0.37, w = fwidth(q) + 1e-4, id = floor(q), f = fract(q);
+  float fill = clamp(0.30 - p.z * 0.62 + (lh(vec2(id, 2.0)) - 0.5) * 0.25, 0.0, 0.8);
+  float blade = smoothstep(0.0, w, f) * (1.0 - smoothstep(fill - w, fill, f)) + step(1.0, fill);
+  float low = 0.30 + 0.10 * lh(vec2(id, 7.0)), lw = fwidth(p.y) + 1e-4;
+  float shard = clamp(blade, 0.0, 1.0) * smoothstep(low - lw, low + lw, p.y) * step(p.y, 0.9) * step(0.55, abs(p.x)) * step(p.z, 0.55);
   float band = step(abs(abs(s - 0.35) - 0.0), 0.075) + step(abs(s - 0.12), 0.03);
   float flank = step(0.6, abs(p.x)) * step(p.y, 0.86);
   float spine = step(abs(p.x - 0.23), 0.085) + step(abs(p.x - 0.07), 0.02);
   float top = step(0.45, p.y) * (1.0 - flank);
   vec3 white = mix(vec3(0.78, 0.79, 0.8), vec3(0.03), step(2.5, seed)), red = seed < 0.5 ? vec3(0.78,0.035,0.03) : seed < 1.5 ? vec3(0.02,0.42,0.62) : seed < 2.5 ? vec3(0.95,0.52,0.02) : seed < 3.5 ? vec3(0.75,0.78,0.80) : vec3(0.05,0.55,0.25);
   vec3 c = mix(base, white, shard);
-  c = mix(c, red, clamp(step(0.86, lh(floor(cell) * 1.7 + 3.0)) * shard + band * flank + spine * top, 0.0, 1.0));
+  c = mix(c, red, clamp(step(0.74, lh(vec2(id, 11.0))) * shard + band * flank + spine * top, 0.0, 1.0));
   return mix(base, c, livery);
 }`;
 
@@ -188,8 +189,13 @@ function shellParts() {
   put('metal', ...both((s) => box(0.012, 0.018, 0.16, s * 0.893, 0.68, -0.24)));
 
   // Nose
-  put('black', box(0.94, 0.17, 0.05, 0, 0.335, 2.29), box(1.66, 0.022, 0.42, 0, 0.15, 2.16), ...both((s) => box(0.016, 0.1, 0.3, s * 0.83, 0.2, 2.1)), ...both((s) => box(0.2, 0.15, 0.2, s * 0.6, 0.33, 2.19, 0, s * 0.62)));
-  put('metal', box(0.92, 0.012, 0.02, 0, 0.34, 2.318), box(0.92, 0.012, 0.02, 0, 0.385, 2.318), box(0.92, 0.012, 0.02, 0, 0.295, 2.318));
+  put('black', box(1.02, 0.15, 0.05, 0, 0.33, 2.29), box(0.7, 0.05, 0.05, 0, 0.225, 2.3), box(1.6, 0.014, 0.34, 0, 0.145, 2.14), ...both((s) => box(0.012, 0.075, 0.2, s * 0.8, 0.185, 2.1)),
+    ...both((s) => box(0.24, 0.19, 0.2, s * 0.62, 0.33, 2.17, 0, s * 0.62)), ...both((s) => box(0.012, 0.012, 0.26, s * 0.76, 0.33, 2.12)));
+  for (const s of [-1, 1]) for (const [y, l] of [[0.34, 0.26], [0.44, 0.2]]) put('black', box(0.13, 0.01, l, s * 0.9, y, 1.98, -0.28, s * 0.2, s * 0.16)); // canards
+  for (let i = -4; i <= 4; i++) put('black', box(0.01, 0.14, 0.03, i * 0.11, 0.33, 2.318));
+  put('metal', box(1.0, 0.008, 0.02, 0, 0.408, 2.316));
+  put('head', ...both((s) => box(0.012, 0.15, 0.02, s * 0.555, 0.325, 2.30)));                                            // daytime running strips
+  put('black', box(0.34, 0.045, 0.3, 0, 1.165, -0.2, -0.03)); // roof scoop
   // Tail
   put('black', box(1.5, 0.2, 0.05, 0, 0.8, -2.165), box(1.42, 0.2, 0.3, 0, 0.42, -2.06, -0.3));
   for (let i = -3; i <= 3; i++) put('black', box(0.014, 0.13, 0.34, i * 0.17, 0.33, -2.08, -0.3));
@@ -198,7 +204,7 @@ function shellParts() {
     put('black', strip(new THREE.CylinderGeometry(r + 0.022, r + 0.022, 0.05, 28).rotateX(Math.PI / 2).translate(s * o, 0.8, -2.19)));
     put('tail', strip(new THREE.TorusGeometry(r, 0.014, 8, 32).translate(s * o, 0.8, -2.222)), strip(new THREE.CylinderGeometry(r * 0.42, r * 0.42, 0.02, 20).rotateX(Math.PI / 2).translate(s * o, 0.8, -2.215)));
   }
-  put('tail', box(0.3, 0.014, 0.02, 0, 0.885, -2.19));
+  put('tail', box(1.36, 0.012, 0.02, 0, 0.9, -2.19));
   put('reverse', ...both((s) => box(0.12, 0.025, 0.02, s * 0.2, 0.735, -2.195)));
   // Arch flares and skirts
   AXLES.forEach((a) => put('black', ...both((s) => strip(new THREE.TorusGeometry(ARCH + 0.008, 0.024, 6, 30, Math.PI).rotateY(Math.PI / 2).scale(1.9, 1, 1).translate(s * (width(a) - 0.028), WHEEL_Y, a)))));
@@ -207,8 +213,9 @@ function shellParts() {
     put('metal', strip(new THREE.CylinderGeometry(0.05, 0.05, 0.16, 18, 1, true).rotateX(Math.PI / 2).translate(s * o, 0.49, -2.19)),
       strip(new THREE.TorusGeometry(0.05, 0.007, 6, 18).translate(s * o, 0.49, -2.27)));
   // Wing and mirrors
-  put('black', box(1.72, 0.024, 0.3, 0, 1.2, -2.08, 0.14), box(1.72, 0.012, 0.07, 0, 1.235, -2.25, 0.7), ...both((s) => box(0.016, 0.2, 0.4, s * 0.86, 1.17, -2.1)),
-    ...both((s) => box(0.022, 0.3, 0.1, s * 0.4, 1.075, -1.98, 0.3)));
+  put('black', box(1.66, 0.02, 0.27, 0, 1.2, -2.08, 0.13), box(1.66, 0.014, 0.1, 0, 1.245, -2.235, 0.55), ...both((s) => box(0.014, 0.15, 0.3, s * 0.835, 1.19, -2.12, 0.1)),
+    ...both((s) => box(0.02, 0.3, 0.075, s * 0.42, 1.09, -1.97, 0.42)), ...both((s) => box(0.02, 0.02, 0.2, s * 0.42, 1.235, -2.03, 0.13)), box(1.5, 0.018, 0.13, 0, 0.965, -2.1, 0.32));
+  put('tail', ...both((s) => box(0.016, 0.012, 0.22, s * 0.835, 1.268, -2.12, 0.1)));
   put('paint', ...both((s) => strip(new THREE.SphereGeometry(0.1, 14, 10).scale(1.05, 0.62, 0.75).translate(s * 0.93, 0.93, 0.47))));
   put('black', ...both((s) => box(0.16, 0.022, 0.05, s * 0.83, 0.885, 0.47)), box(1.5, 0.05, 3.6, 0, 0.2, 0));
   // Wheel wells
@@ -225,21 +232,21 @@ export interface CarView {
   update(car: Vehicle, dt: number): void;
   /** Upside-down twin seen through the wet road; add it to the scene beside `root`. */
   mirror: THREE.Group | null;
-  setPaint(color: string, livery: boolean): void;
+  setPaint(color: string, livery: boolean, underglow?: string): void;
   dispose(): void;
 }
 
 export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec'], opts: { hero: boolean; reflect: boolean; lights: number; seed?: number } = { hero: true, reflect: true, lights: 1 }): CarView {
   const mats = {
     paint: q.physicalPaint && opts.hero
-      ? new THREE.MeshPhysicalMaterial({ color: '#23272d', metalness: 0.55, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.05, envMap: env, envMapIntensity: 1.15 })
+      ? new THREE.MeshPhysicalMaterial({ color: '#23272d', metalness: 0.55, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.03, envMap: env, envMapIntensity: 1.35 })
       : new THREE.MeshStandardMaterial({ color: '#23272d', metalness: 0.3, roughness: 0.25, envMap: env, envMapIntensity: 1.5 }),
     glass: new THREE.MeshStandardMaterial({ color: '#05080b', metalness: 0.4, roughness: 0.06, envMap: env, envMapIntensity: 1.6 }),
-    black: new THREE.MeshStandardMaterial({ color: '#0c0d0f', metalness: 0.2, roughness: 0.55, envMap: env, envMapIntensity: 0.7 }),
+    black: new THREE.MeshStandardMaterial({ color: '#08090a', metalness: 0.1, roughness: 0.5, envMap: env, envMapIntensity: 0.38 }),
     metal: new THREE.MeshStandardMaterial({ color: '#9aa0a6', metalness: 1, roughness: 0.28, envMap: env, envMapIntensity: 1.5 }),
-    rim: new THREE.MeshStandardMaterial({ color: '#3b3f44', metalness: 0.9, roughness: 0.32, envMap: env, envMapIntensity: 1.7 }),
+    rim: new THREE.MeshStandardMaterial({ color: opts.hero ? '#8a5a2b' : '#24272b', metalness: 0.95, roughness: 0.3, envMap: env, envMapIntensity: 1.7 }),
     tyre: new THREE.MeshStandardMaterial({ color: '#0f1011', roughness: 0.92 }),
-    caliper: new THREE.MeshStandardMaterial({ color: '#e6b51e', roughness: 0.4 }),
+    caliper: new THREE.MeshStandardMaterial({ color: '#d3200f', roughness: 0.35 }),
     head: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.75, 3) }),
     tail: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.3, 0.05, 0.03) }),
     reverse: new THREE.MeshBasicMaterial({ color: '#22252a' }),
@@ -265,24 +272,24 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec'], 
 
   // Wheels
   const wheelGeo = (tw: number) => {
-    const R = spec.wheelRadius, h = tw / 2, rr = 0.245;
-    const prof = [[rr, -h * 0.9], [R - 0.03, -h], [R - 0.006, -h * 0.86], [R, -h * 0.6], [R, h * 0.6], [R - 0.006, h * 0.86], [R - 0.03, h], [rr, h * 0.9]].map(([x, y]) => new THREE.Vector2(x, y));
+    const R = spec.wheelRadius, h = tw / 2, rr = 0.268;
+    const prof = [[rr, -h * 0.9], [R - 0.022, -h], [R - 0.006, -h * 0.86], [R, -h * 0.6], [R, h * 0.6], [R - 0.006, h * 0.86], [R - 0.022, h], [rr, h * 0.9]].map(([x, y]) => new THREE.Vector2(x, y));
     const rim = [[rr - 0.02, -h * 0.85], [rr - 0.03, h * 0.6], [rr - 0.012, h * 0.86], [rr + 0.004, h * 0.93], [rr + 0.004, h * 0.8]].map(([x, y]) => new THREE.Vector2(x, y));
     const spokes: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 5; i++) for (const o of [-0.13, 0.13])
-      spokes.push(new THREE.BoxGeometry(0.02, 0.028, rr - 0.03).rotateY(o * 1.1).translate(o * 0.1, h * 0.68, rr / 2).rotateY((i / 5) * Math.PI * 2 + o * 1.2));
+      spokes.push(new THREE.BoxGeometry(0.026, 0.036, rr - 0.03).rotateY(o * 1.1).translate(o * 0.1, h * 0.68, rr / 2).rotateY((i / 5) * Math.PI * 2 + o * 1.2));
     spokes.push(new THREE.CylinderGeometry(0.042, 0.05, 0.05, 16).translate(0, h * 0.68, 0));
     const turn = (g: THREE.BufferGeometry) => strip(g.rotateZ(-Math.PI / 2)); // outer face toward +X
     return {
       tyre: turn(new THREE.LatheGeometry(prof, 40)),
       rim: mergeGeometries([turn(new THREE.LatheGeometry(rim, 40)), ...spokes.map(turn)])!,
-      disc: turn(new THREE.CylinderGeometry(0.175, 0.175, 0.024, 32).translate(0, h * 0.2, 0)),
+      disc: turn(new THREE.CylinderGeometry(0.2, 0.2, 0.024, 32).translate(0, h * 0.2, 0)),
     };
   };
   mats.rim.side = THREE.DoubleSide;
   const sets = [wheelGeo(0.25), wheelGeo(0.3)];
   sets.forEach((s) => geos.push(s.tyre, s.rim, s.disc));
-  const caliperG = new THREE.BoxGeometry(0.06, 0.2, 0.08).translate(0.045, 0, -0.15); geos.push(caliperG);
+  const caliperG = new THREE.BoxGeometry(0.06, 0.2, 0.08).translate(0.045, 0, -0.17); geos.push(caliperG);
   const wheels = Array.from({ length: 4 }, (_, i) => {
     const hub = new THREE.Group(), spin = new THREE.Group(), flip = new THREE.Group(), s = sets[i < 2 ? 0 : 1];
     if (i % 2) flip.rotation.y = Math.PI;
@@ -316,6 +323,10 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec'], 
   if (opts.hero && opts.lights) root.add(beam, beam.target);
   for (const h of heads) h.visible = opts.lights > 0;
 
+  // Underglow: light thrown on the road from beneath the sills
+  const neon = new THREE.Mesh(blobG, new THREE.MeshBasicMaterial({ map: glow, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 }));
+  neon.scale.set(1.75, 1, 1.35); neon.renderOrder = 4; neon.visible = false; root.add(neon); let neonOn = false, pulse = 0;
+
   // Tail lamps smeared down the wet road behind the car
   const smearG = new THREE.PlaneGeometry(0.75, 5.2).rotateX(-Math.PI / 2); geos.push(smearG);
   const smears = [0.5, -0.5].map((x) => {
@@ -327,7 +338,7 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec'], 
   return {
     root,
     mirror,
-    setPaint(c, on) { mats.paint.color.set(c); livery.value = on ? 1 : 0; },
+    setPaint(c, on, under = 'off') { mats.paint.color.set(c); livery.value = on ? 1 : 0; neonOn = under !== 'off' && opts.lights > 0; neon.visible = neonOn; if (neonOn) neon.material.color.set(under); },
     update(car, dt) {
       let ground = 0;
       wheels.forEach((w, i) => {
@@ -338,6 +349,7 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec'], 
         ground += (s.local.y - s.length - spec.wheelRadius) / 4;
       });
       blob.position.y = ground + 0.03;
+      if (neonOn) { pulse += ((car.boosting ? 1 : 0) - pulse) * Math.min(1, dt * 8); neon.position.y = ground + 0.035; neon.material.opacity = (0.62 + pulse * 0.38) * opts.lights; neon.scale.set(1.75 + pulse * 0.5, 1, 1.35 + pulse * 0.35); }
       for (const m of smears) { m.visible = opts.lights > 0; m.position.y = ground + 0.04; m.material.opacity = 0.42 + brakeGlow * 0.58; }
       if (twin) {
         twin.position.copy(root.position); twin.quaternion.copy(root.quaternion);
@@ -353,7 +365,7 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec'], 
     },
     dispose() {
       geos.forEach((g) => g.dispose()); Object.values(mats).forEach((m) => m.dispose()); glow.dispose(); shade.dispose();
-      [...tails, ...heads, ...smears, blob].forEach((o) => (o.material as THREE.Material).dispose());
+      [...tails, ...heads, ...smears, blob, neon].forEach((o) => (o.material as THREE.Material).dispose());
     },
   };
 }

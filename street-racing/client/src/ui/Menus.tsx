@@ -23,6 +23,8 @@ function Choice<T extends string>({ label, value, options, onChange, note }: { l
 
 const PAINTS: [string, string][] = [['#23272d', 'Graphite'], ['#8d949b', 'Mercury'], ['#a8100c', 'Ember'], ['#a87408', 'Sodium'], ['#0b4a5e', 'Tideline'], ['#c9cac5', 'Chalk'], ['#0b0c0e', 'Midnight']];
 
+const GLOWS: [string, string][] = [['off', 'No glow'], ['#1f6bff', 'Blue'], ['#8a2bff', 'Violet'], ['#ff2a4d', 'Red'], ['#ff6a14', 'Orange'], ['#12d18e', 'Green']];
+
 function Settings({ back }: { back(): void }) {
   const s = useGame();
   const [note, setNote] = useState(''), buzzes = canBuzz();
@@ -35,6 +37,7 @@ function Settings({ back }: { back(): void }) {
   return (
     <section className="sheet scrolls">
       <h2>Settings</h2>
+      <Choice label="Driving" value={s.help} options={[['easy', 'Easy'], ['off', 'Full control']]} onChange={(help) => s.set({ help })} note={s.help === 'easy' ? 'Helps you steer round corners and brake in time. One tap of nitro gives a full burst.' : 'No help with steering or braking.'} />
       <fieldset><legend><label htmlFor="vol">Engine and effects</label></legend>
         <div className="slide"><input id="vol" type="range" min="0" max="1" step="0.05" value={s.volume} onChange={(e) => s.set({ volume: +e.target.value })} /><output>{Math.round(s.volume * 100)}%</output></div></fieldset>
       <fieldset><legend><label htmlFor="mus">Music</label></legend>
@@ -46,6 +49,7 @@ function Settings({ back }: { back(): void }) {
       <Choice<QualityName> label="Graphics" value={s.quality} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]} onChange={(quality) => s.set({ quality })} />
       <fieldset><legend>Paint</legend><div className="paints">{PAINTS.map(([c, n]) => <button key={c} aria-label={n} aria-pressed={c === s.paint} style={{ background: c }} onClick={() => s.set({ paint: c })} />)}</div></fieldset>
       <Choice label="Livery" value={s.livery ? 'on' : 'off'} options={[['on', 'Shards'], ['off', 'Plain']]} onChange={(v) => s.set({ livery: v === 'on' })} />
+      <fieldset><legend>Underglow</legend><div className="paints">{GLOWS.map(([c, n]) => <button key={c} aria-label={n} aria-pressed={c === s.glow} style={{ background: c === 'off' ? '#0a0e15' : c }} onClick={() => s.set({ glow: c })}>{c === 'off' ? 'Off' : ''}</button>)}</div></fieldset>
       <Choice<Steering> label="Touch steering" value={s.steering} options={[['buttons', 'Buttons'], ['wheel', 'Wheel'], ['tilt', 'Tilt']]} onChange={steer} note={note} />
       <fieldset><legend><label htmlFor="sens">Touch steering sensitivity</label></legend>
         <div className="slide"><input id="sens" type="range" min="0.5" max="1.5" step="0.05" value={s.sensitivity} onChange={(e) => s.set({ sensitivity: +e.target.value })} /><output>{Math.round(s.sensitivity * 100)}%</output></div></fieldset>
@@ -56,12 +60,13 @@ function Settings({ back }: { back(): void }) {
   );
 }
 
-const KEYS = [['W or ↑', 'Accelerate'], ['S or ↓', 'Brake, then reverse'], ['A D or ← →', 'Steer'], ['Space', 'Handbrake'], ['Shift', 'Nitro'], ['C', 'Change camera'], ['R', 'Reset to the road'], ['Esc', 'Pause']];
+const KEYS = [['W or ↑', 'Accelerate'], ['S or ↓', 'Brake, then reverse'], ['A D or ← →', 'Steer'], ['Space', 'Handbrake'], ['Shift or N', 'Nitro boost'], ['C', 'Change camera'], ['R', 'Reset to the road'], ['Esc', 'Pause']];
 function Controls({ back }: { back(): void }) {
   return (
     <section className="sheet scrolls">
       <h2>Controls</h2>
       <dl>{KEYS.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <p>Nitro: press for a big push. In Easy driving one tap gives a full burst. The blue arc round the speedometer is the tank, which refills by itself, faster when you drift.</p>
       <p>To drift, turn in with a tap of the handbrake and keep the throttle down. Steer into the bend for more angle, away for less, and lift off to finish. Link slides to raise the multiplier; hitting something loses the chain. Drifting and speed refill the nitro.</p>
       <p>In a race, the sign at the top says which way the next corner goes and how far off it is. Arrows on the road follow the racing line: teal is flat out, amber is lift, red is brake.</p>
       <p>On iPhone and iPad, steer with your left thumb and work the pedals with your right. Choose buttons, a wheel or tilt in Settings.</p>

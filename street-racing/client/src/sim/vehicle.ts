@@ -47,6 +47,11 @@ export const KESTREL: VehicleSpec = {
   tractionLimit: 0.8,
 };
 
+/** The player's car: the same body with more power, grip and brakes, and a far stronger nitro kick. */
+export const KESTREL_RS: VehicleSpec = {
+  ...KESTREL, name: 'Kestrel RS', peakTorque: 680, gripFront: 1.38, gripRear: 1.52, brakeForce: 21500, drag: 0.53, nitroForce: 9600, nitroSeconds: 5,
+};
+
 export interface WheelState {
   front: boolean; local: V3;
   length: number; compression: number; grounded: boolean;
@@ -75,6 +80,7 @@ export class Vehicle {
   shifts = 0;              // counts gear changes, so sound can react to each one
   private lastHeading = 0;
   private armed = 0;       // time left to turn a handbrake flick into a drift
+  steady = 0;              // easy driving: 0 off, 1 on. Calmer steering and a little more grip
   grip = 1;                // road surface: 1 dry, less when wet or snowy
   jolt = 0;                // velocity change over the last step, m/s
   private shiftTimer = 0;
@@ -165,7 +171,7 @@ export class Vehicle {
     const v = Math.abs(this.speed);
     // Digital keys and thumbs are eased; unwinding is quicker than winding on.
     const winding = Math.abs(input.steer) > Math.abs(this.steerInput) && input.steer * this.steerInput >= 0;
-    this.steerInput = approach(this.steerInput, input.steer, dt * (winding ? 4.2 - Math.min(1.8, v * 0.03) : 7));
+    this.steerInput = approach(this.steerInput, input.steer, dt * (winding ? 4.2 - Math.min(1.8 + this.steady * 0.5, v * 0.03) : 7));
     // Limit lock to what the front tyres can use at this speed.
     const limit = this.steerLimit();
     let target = this.steerInput * limit;
@@ -269,7 +275,7 @@ export class Vehicle {
       const pv = add(vel, cross(ang, r));
       const vLong = dot(pv, dir), vLat = dot(pv, side);
 
-      const mu = this.grip * (w.front ? s.gripFront : s.gripRear) * (1 - 0.000012 * Math.max(0, w.load - 3400));
+      const mu = this.grip * (1 + 0.07 * this.steady) * (w.front ? s.gripFront : s.gripRear) * (1 - 0.000012 * Math.max(0, w.load - 3400));
       const max = mu * w.load;
       const share = s.mass / 4;
 
@@ -316,7 +322,7 @@ export class Vehicle {
     const grounded = this.wheels.filter((w) => w.grounded).length;
     if (grounded) {
       body.applyImpulse(scale(up, -s.downforce * v2 * dt), true);
-      const k = input.handbrake ? 500 : 1700 * (1 - 0.8 * this.drift);
+      const k = input.handbrake ? 500 : (1700 + 900 * this.steady) * (1 - 0.8 * this.drift);
       body.applyTorqueImpulse(scale(up, -dot(ang, up) * k * Math.min(1, planar / 12) * dt), true);
     } else {
       body.applyTorqueImpulse(scale(ang, -900 * dt), true);

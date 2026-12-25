@@ -36,6 +36,8 @@
 - [x] Original music per city, commentary from the device's voice, rival engines, metallic crashes
 - [x] Rooms by code for up to four: lobby, ready, host start, live cars, shared results, rematch, leaver handling
 - [x] Vibration on phones that allow it and on controllers that support it
+- [x] Easy driving (default): steering and braking help, one-tap nitro burst; Full control switches it off
+- [x] Restyled player car with more power, grip and nitro, and underglow
 - [ ] Rooms tried between two real devices
 
 ## Known gaps

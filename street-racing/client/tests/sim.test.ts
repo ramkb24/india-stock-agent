@@ -136,8 +136,8 @@ it('nitro pushes harder, runs out, and needs refilling', () => {
   const after = (nitro: boolean) => { sim.place(760, -300, 0); sim.car.nitro = 1; while (sim.car.speed < 30) sim.fixedStep({ ...NO_INPUT, throttle: 1 }); run(3, { throttle: 1, nitro }); return sim.car.speed * 3.6; };
   const a = after(false), b = after(true);
   console.log(`3 s from 108 km/h: ${a.toFixed(0)} plain, ${b.toFixed(0)} with nitro`);
-  expect(b).toBeGreaterThan(a + 15);
-  run(1.3, { throttle: 1, nitro: true }); expect(sim.car.nitro).toBeLessThan(0.03);
+  expect(b).toBeGreaterThan(a + 40);
+  run(2.2, { throttle: 1, nitro: true }); expect(sim.car.nitro).toBeLessThan(0.03);
 });
 
 it('a crash loses the chain', () => {
