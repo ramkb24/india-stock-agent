@@ -3,7 +3,7 @@ import { releaseAll, touch } from '../input/controls';
 import { clamp } from '../sim/math';
 import { useGame } from '../store';
 
-type Held = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake';
+type Held = 'left' | 'right' | 'throttle' | 'brake' | 'handbrake' | 'nitro';
 
 function Hold({ name, label, className, children }: { name: Held; label: string; className: string; children: ReactNode }) {
   const ids = useRef(new Set<number>());
@@ -52,7 +52,10 @@ export function TouchControls() {
         {steering === 'tilt' && <p className="tilt">Tilt to steer</p>}
       </div>
       <div className="pedals">
-        <Hold name="handbrake" label="Handbrake" className="hb">Hand<br />brake</Hold>
+        <div className="stack">
+          <Hold name="nitro" label="Nitro" className="hb nos">Nitro</Hold>
+          <Hold name="handbrake" label="Handbrake" className="hb">Hand<br />brake</Hold>
+        </div>
         <Hold name="brake" label="Brake and reverse" className="brake">Brake</Hold>
         <Hold name="throttle" label="Accelerate" className="gas">Gas</Hold>
       </div>

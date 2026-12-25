@@ -6,8 +6,9 @@ export interface DriveInput {
   brake: number;     // 0..1, becomes reverse once stopped
   steer: number;     // -1 left .. 1 right
   handbrake: boolean;
+  nitro: boolean;
 }
-export const NO_INPUT: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+export const NO_INPUT: DriveInput = { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false };
 
 /** Everything that makes one car drive differently from another. SI units. */
 export interface VehicleSpec {
@@ -24,6 +25,7 @@ export interface VehicleSpec {
   gears: number[]; reverseGear: number; finalDrive: number; shiftTime: number;
   brakeForce: number; brakeBias: number;
   drag: number; rolling: number; downforce: number;
+  nitroForce: number; nitroSeconds: number;  // push, and how long a full tank lasts
   tractionLimit: number;     // share of rear grip the throttle may use; the rest holds the car sideways
 }
 
@@ -41,6 +43,7 @@ export const KESTREL: VehicleSpec = {
   gears: [3.1, 2.15, 1.6, 1.25, 1.0, 0.82], reverseGear: 3.2, finalDrive: 3.6, shiftTime: 0.16,
   brakeForce: 19000, brakeBias: 0.62,
   drag: 0.56, rolling: 190, downforce: 0.9,
+  nitroForce: 5200, nitroSeconds: 4,
   tractionLimit: 0.8,
 };
 
@@ -49,6 +52,8 @@ export interface WheelState {
   length: number; compression: number; grounded: boolean;
   spin: number; load: number;
   slipAngle: number; saturation: number; // 0..1+ of available grip
+  slide: number;           // rubber sliding over road, m/s: drives smoke, marks and squeal
+  contact: V3;
 }
 
 const G = 9.81;
@@ -63,6 +68,14 @@ export class Vehicle {
   slip = 0;                // body slip angle, rad
   braking = false;
   impact = 0;              // largest sudden velocity change since last read, m/s
+  drift = 0;               // 0..1, how fully the car is in a held slide
+  nitro = 1;               // tank, 0..1
+  boosting = false;
+  throttle = 0;
+  shifts = 0;              // counts gear changes, so sound can react to each one
+  private lastHeading = 0;
+  private armed = 0;       // time left to turn a handbrake flick into a drift
+  jolt = 0;                // velocity change over the last step, m/s
   private shiftTimer = 0;
   private steerInput = 0;
   private lastVel = v3();
@@ -89,7 +102,7 @@ export class Vehicle {
     ].map(([sx, sz]) => ({
       front: sz > 0,
       local: v3(sx * (sz > 0 ? spec.frontTrack : spec.rearTrack), hard, sz > 0 ? spec.frontAxle : -spec.rearAxle),
-      length: spec.springRest, compression: 0, grounded: false, spin: 0, load: 0, slipAngle: 0, saturation: 0,
+      length: spec.springRest, compression: 0, grounded: false, spin: 0, load: 0, slipAngle: 0, saturation: 0, slide: 0, contact: v3(),
     }));
   }
 
@@ -98,7 +111,8 @@ export class Vehicle {
     this.body.setRotation(yawQuat(yaw), true);
     this.body.setLinvel(v3(), true);
     this.body.setAngvel(v3(), true);
-    this.steerAngle = this.steerInput = this.speed = this.slip = this.impact = 0;
+    this.steerAngle = this.steerInput = this.speed = this.slip = this.impact = this.drift = 0;
+    this.boosting = false;
     this.lastVel = v3();
     this.gear = 1;
     this.rpm = this.spec.idleRpm;
@@ -125,9 +139,9 @@ export class Vehicle {
     this.shiftTimer = Math.max(0, this.shiftTimer - dt);
     if (this.gear > 0 && this.shiftTimer === 0) {
       if (this.gear < s.gears.length && toRpm(this.gear) > s.redline * 0.94 && input.throttle > 0) {
-        this.gear++; this.shiftTimer = s.shiftTime;
+        this.gear++; this.shifts++; this.shiftTimer = s.shiftTime;
       } else if (this.gear > 1 && toRpm(this.gear - 1) < s.redline * (input.throttle > 0.5 ? 0.74 : 0.55)) {
-        this.gear--; this.shiftTimer = s.shiftTime * 0.6;
+        this.gear--; this.shifts++; this.shiftTimer = s.shiftTime * 0.6;
       }
     }
     // Launch slip: the clutch lets the engine rev ahead of the wheels at low speed.
@@ -151,8 +165,28 @@ export class Vehicle {
     const limit = Math.min(0.62, Math.atan((s.frontAxle + s.rearAxle) * 11.5 / Math.max(v * v, 1)) + 0.13);
     let target = this.steerInput * limit;
     // Caster: front wheels trail toward the direction of travel, which makes slides catchable.
-    if (this.speed > 4) target += clamp(Math.atan2(-dot(vel, left), Math.max(dot(vel, fwd), 1)), -0.6, 0.6) * 0.6;
+    if (this.speed > 4) target += clamp(Math.atan2(-dot(vel, left), Math.max(dot(vel, fwd), 1)), -0.6, 0.6) * (0.6 + 0.35 * this.drift);
     this.steerAngle += (clamp(target, -0.66, 0.66) - this.steerAngle) * damp(18, dt);
+  }
+
+  /**
+   * Held slides. The handbrake breaks the rear loose; from then on throttle keeps it going, steering
+   * into the bend opens the angle and counter-steer or lifting off closes it. Without the handbrake
+   * the car stays in grip driving, so full throttle through a corner is safe.
+   */
+  private updateDrift(input: DriveInput, dt: number, vel: V3, ang: V3, up: V3) {
+    const heading = Math.atan2(vel.x, vel.z), planar = Math.hypot(vel.x, vel.z);
+    const turn = Math.atan2(Math.sin(heading - this.lastHeading), Math.cos(heading - this.lastHeading)) / dt;
+    this.lastHeading = heading;
+    const angle = Math.abs(this.slip), dir = Math.sign(this.slip);
+    this.armed = input.handbrake ? 0.6 : Math.max(0, this.armed - dt);
+    const started = this.drift > 0.3 || this.armed > 0 || angle > 0.45;
+    const on = started && planar > 7 && angle > (this.drift > 0.3 ? 0.1 : 0.16) && angle < 1.25 && (input.throttle > 0.4 || input.handbrake);
+    this.drift = approach(this.drift, on ? 1 : 0, dt * (on ? 5 : 2.5));
+    if (!on || (input.handbrake && angle < 0.8)) return; // past that, stop a long pull becoming a spin
+    const target = input.handbrake ? dir * 0.8 : dir * clamp(0.44 - dir * this.steerInput * 0.34, 0.03, 0.85);
+    const accel = 19 * (target - this.slip) - 5.5 * (dot(ang, up) - clamp(turn, -2.5, 2.5));
+    this.body.applyTorqueImpulse(scale(up, clamp(accel, -10, 10) * this.spec.inertia.y * this.drift * dt), true);
   }
 
   /** Apply one step of forces. Call immediately before world.step(). */
@@ -161,14 +195,18 @@ export class Vehicle {
     const pos = body.translation(), rot = body.rotation(), vel = body.linvel(), ang = body.angvel();
     const up = rotate(rot, v3(0, 1, 0)), fwd = rotate(rot, v3(0, 0, 1)), left = rotate(rot, v3(1, 0, 0));
 
-    const jolt = len(sub(vel, this.lastVel));
-    if (jolt > 1.2) this.impact = Math.max(this.impact, jolt);
+    this.jolt = len(sub(vel, this.lastVel));
+    if (this.jolt > 1.2) this.impact = Math.max(this.impact, this.jolt);
     this.lastVel = v3(vel.x, vel.y, vel.z);
 
     this.speed = dot(vel, fwd);
     const planar = Math.hypot(vel.x, vel.z);
     this.slip = planar > 3 && this.speed > 0 ? Math.atan2(-dot(vel, left), this.speed) : 0;
 
+    this.updateDrift(input, dt, vel, ang, up);
+    this.throttle = this.gear < 0 ? input.brake : input.throttle;
+    this.boosting = input.nitro && this.nitro > 0 && this.gear > 0 && this.speed > 3 && this.wheels.some((w) => w.grounded);
+    if (this.boosting) this.nitro = Math.max(0, this.nitro - dt / s.nitroSeconds);
     const drive = this.updateDrivetrain(input, dt);
     this.updateSteering(input, dt, vel, fwd, left);
     const brakePedal = this.gear < 0 ? input.throttle : input.brake;
@@ -212,7 +250,7 @@ export class Vehicle {
       const rolling = this.speed / s.wheelRadius;
       const locked = input.handbrake && !w.front;
       w.spin = locked ? w.spin * (1 - damp(20, dt)) : rolling;
-      if (!contact) { w.slipAngle = 0; w.saturation = 0; return; }
+      if (!contact) { w.slipAngle = 0; w.saturation = 0; w.slide = 0; return; }
 
       const n = normals[i];
       let dir = fwd;
@@ -232,12 +270,16 @@ export class Vehicle {
 
       // Longitudinal
       const stopForce = (Math.abs(vLong) * share) / dt * 0.5; // never enough to reverse the wheel
-      let fx = 0;
+      let fx = 0, spinUp = 0;
       if (locked) fx = -Math.sign(vLong) * Math.min(max * 0.55, stopForce);
       else {
         // Traction control: full grip in a straight line, holding some back for cornering.
-        const tc = max * (s.tractionLimit + (0.98 - s.tractionLimit) * (1 - Math.abs(this.steerInput)));
-        if (!w.front) fx += clamp(drive / 2, -tc, tc);
+        const stability = 1 - 0.75 * (1 - this.drift) * clamp((Math.abs(this.slip) - 0.05) / 0.12, 0, 1);
+        const tc = max * stability * (s.tractionLimit + (0.98 - s.tractionLimit) * (1 - Math.abs(this.steerInput)));
+        if (!w.front) {
+          fx += clamp(drive / 2, -tc, tc);
+          spinUp = clamp(Math.abs(drive / 2) / Math.max(max, 1) - 1, 0, 1) * clamp(1 - Math.abs(vLong) / 14, 0, 1) * 9;
+        }
         const b = brakePedal * s.brakeForce * (w.front ? s.brakeBias : 1 - s.brakeBias) / 2 + s.rolling / 4;
         fx -= Math.sign(vLong) * Math.min(b, max * 0.94, stopForce);
       }
@@ -247,10 +289,15 @@ export class Vehicle {
       const curve = Math.sin(1.45 * Math.atan(9.5 * w.slipAngle));
       let latMax = Math.sqrt(Math.max(0, max * max - fx * fx));
       if (locked) latMax *= 0.42;
+      else if (!w.front) latMax *= 1 - 0.26 * this.drift; // sliding rubber grips less than rolling rubber
       const latStop = (Math.abs(vLat) * share) / dt * 0.45;
       const fy = clamp(-curve * latMax, -latStop, latStop);
       w.saturation = max > 1 ? Math.hypot(fx, fy) / max : 0;
       if (locked && Math.abs(vLong) > 2) w.saturation = 1.2;
+      w.contact = contact;
+      w.slide = Math.max(spinUp, locked ? Math.abs(vLong) : 0, Math.abs(w.slipAngle) > 0.17 ? Math.abs(vLat) : 0,
+        brakePedal > 0.9 && Math.abs(vLong) > 12 && Math.abs(fx) > max * 0.93 ? 3 : 0);
+      if (!w.front && !locked) w.spin += (spinUp + this.drift * 9) / s.wheelRadius * Math.sign(this.speed || 1);
 
       const f = add(add(scale(dir, fx), scale(side, fy)), scale(up, w.load));
       // Raised application point: keeps visible roll and pitch without tipping the car.
@@ -260,10 +307,11 @@ export class Vehicle {
     // Aerodynamics and yaw stability
     const v2 = planar * planar;
     if (planar > 0.5) body.applyImpulse(scale(norm(vel), -s.drag * v2 * dt), true);
+    if (this.boosting) body.applyImpulse(scale(fwd, s.nitroForce * dt), true);
     const grounded = this.wheels.filter((w) => w.grounded).length;
     if (grounded) {
       body.applyImpulse(scale(up, -s.downforce * v2 * dt), true);
-      const k = input.handbrake ? 500 : 1700;
+      const k = input.handbrake ? 500 : 1700 * (1 - 0.8 * this.drift);
       body.applyTorqueImpulse(scale(up, -dot(ang, up) * k * Math.min(1, planar / 12) * dt), true);
     } else {
       body.applyTorqueImpulse(scale(ang, -900 * dt), true);

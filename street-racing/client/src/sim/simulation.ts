@@ -1,5 +1,6 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { CURB, RING, generateCity, nearestRoad, type City } from './city';
+import { DriftScore, type DriftEvent } from './drift';
 import { v3, yawQuat, type Q4, type V3 } from './math';
 import { GRAVITY, KESTREL, Vehicle, type DriveInput } from './vehicle';
 
@@ -13,6 +14,9 @@ export class Simulation {
   readonly world: RAPIER.World;
   readonly city: City;
   readonly car: Vehicle;
+  readonly drift = new DriftScore();
+  readonly events: DriftEvent[] = [];   // drained by the renderer each frame
+  onStep: (() => void) | null = null;   // effects sampled at physics rate
   prev: Pose; curr: Pose;
   time = 0;
   private acc = 0;
@@ -57,6 +61,9 @@ export class Simulation {
     this.car.step(input, STEP);
     this.world.step();
     this.time += STEP;
+    const e = this.drift.step(this.car, this.car.jolt, STEP);
+    if (e && this.events.length < 8) this.events.push(e);
+    this.onStep?.();
     this.prev = this.curr;
     this.curr = this.pose();
   }
@@ -76,6 +83,7 @@ export class Simulation {
 
   place(x: number, z: number, yaw: number) {
     this.car.reset(x, z, yaw);
+    this.drift.reset();
     this.prev = this.curr = this.pose();
   }
 

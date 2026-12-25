@@ -3,18 +3,18 @@ import { clamp } from '../sim/math';
 import type { DriveInput } from '../sim/vehicle';
 
 /** Merges keyboard, touch, tilt and gamepad into one DriveInput per frame. */
-export const touch = { left: false, right: false, wheel: 0, throttle: false, brake: false, handbrake: false };
+export const touch = { left: false, right: false, wheel: 0, throttle: false, brake: false, handbrake: false, nitro: false };
 export const actions = { reset: () => {} };
 
 const keys = new Set<string>();
-const DRIVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'];
+const DRIVE = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'];
 const down = (...c: string[]) => c.some((k) => keys.has(k));
 let tilt = 0, tiltOn = false;
 let padPrev: boolean[] = [];
 
 export const nextCamera = () => { const s = useGame.getState(); s.set({ camera: CAMERAS[(CAMERAS.indexOf(s.camera) + 1) % CAMERAS.length] }); };
 export const togglePause = () => { const s = useGame.getState(); if (s.phase === 'driving') s.set({ phase: 'paused' }); else if (s.phase === 'paused') s.set({ phase: 'driving' }); };
-export function releaseAll() { keys.clear(); Object.assign(touch, { left: false, right: false, wheel: 0, throttle: false, brake: false, handbrake: false }); }
+export function releaseAll() { keys.clear(); Object.assign(touch, { left: false, right: false, wheel: 0, throttle: false, brake: false, handbrake: false, nitro: false }); }
 
 export function attachControls() {
   const kd = (e: KeyboardEvent) => {
@@ -70,6 +70,7 @@ export function readInput(): DriveInput {
   let throttle = down('KeyW', 'ArrowUp') || touch.throttle ? 1 : 0;
   let brake = down('KeyS', 'ArrowDown') || touch.brake ? 1 : 0;
   let handbrake = down('Space') || touch.handbrake;
+  let nitro = down('ShiftLeft', 'ShiftRight') || touch.nitro;
   if (s.touch) {
     if (s.steering === 'buttons') steer += ((touch.right ? 1 : 0) - (touch.left ? 1 : 0)) * Math.min(1, 0.85 * s.sensitivity);
     else if (s.steering === 'wheel') steer += touch.wheel * s.sensitivity;
@@ -80,11 +81,11 @@ export function readInput(): DriveInput {
     const b = (i: number) => pad.buttons[i]?.value ?? 0;
     steer += deadzone(pad.axes[0] ?? 0) + (b(15) - b(14));
     throttle = Math.max(throttle, b(7)); brake = Math.max(brake, b(6));
-    handbrake ||= b(0) > 0.5;
+    handbrake ||= b(0) > 0.5; nitro ||= b(1) > 0.5;
     const now = pad.buttons.map((x) => x.pressed), hit = (i: number) => now[i] && !padPrev[i];
     if (hit(9)) togglePause();
     if (s.phase === 'driving') { if (hit(3)) nextCamera(); if (hit(8)) actions.reset(); }
     padPrev = now;
   }
-  return { throttle, brake, steer: clamp(steer, -1, 1), handbrake };
+  return { throttle, brake, steer: clamp(steer, -1, 1), handbrake, nitro };
 }

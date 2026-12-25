@@ -3,18 +3,33 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { audio } from '../audio/audio';
 import { actions, readInput } from '../input/controls';
 import { clamp, damp, lerp } from '../sim/math';
-import { Simulation, SPAWN } from '../sim/simulation';
+import { STEP, Simulation, SPAWN } from '../sim/simulation';
 import { NO_INPUT } from '../sim/vehicle';
 import { useGame } from '../store';
 import { buildCar, type CarView } from './carView';
 import { buildCity, type CityView } from './cityView';
+import { Effects } from './effects';
 import { QUALITY, type Quality, type QualityName } from './quality';
 import { FOG, buildEnvironment, buildSky } from './sky';
 
 /** Live values the HUD reads every frame without re-rendering React. */
-export const telemetry = { speed: 0, rpm: 0, redline: 7800, gear: 1, fps: 0, scale: 1 };
+export const telemetry = { speed: 0, rpm: 0, redline: 7800, gear: 1, fps: 0, scale: 1,
+  nitro: 1, boosting: false, drift: { points: 0, multiplier: 1, window: 0, angle: 0, active: false, total: 0 } };
+/** The most recent drift result, for the HUD to announce. */
+export const announce = { id: 0, text: '', good: true };
+
+const SPEED_BLUR = {
+  uniforms: { tDiffuse: { value: null }, amount: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float amount; varying vec2 vUv;
+    void main(){ vec2 d = vUv - vec2(0.5, 0.47); float r = smoothstep(0.16, 0.75, length(d)); vec3 c = vec3(0.0);
+      for (int i = 0; i < 8; i++) c += texture2D(tDiffuse, vUv - d * r * amount * (float(i) / 8.0)).rgb;
+      gl_FragColor = vec4(c / 8.0, 1.0); }`,
+};
 
 const RIGS = {
   chase: { back: 5.3, up: 1.62, look: 0.9, ahead: 3.2, fov: 58 },
@@ -35,6 +50,7 @@ export class Game {
   private shake = 0; private blend = 0; private menuTime = 0; private roll = 0;
   private frames: number[] = []; private scale = 1; private sinceScale = 0;
   private size = new THREE.Vector2();
+  private fx: Effects; private blur: ShaderPass | null = null; private boost = 0; private sway = 0;
   private paint = ''; private resize = true;
 
   constructor(readonly sim: Simulation, private gl: THREE.WebGLRenderer, private scene: THREE.Scene, private cam: THREE.PerspectiveCamera, quality: QualityName) {
@@ -45,6 +61,9 @@ export class Game {
     scene.fog = new THREE.FogExp2(FOG, 0.0021);
     this.city = buildCity(sim.city, this.q, this.env.texture);
     this.car = buildCar(this.q, this.env.texture, sim.car.spec);
+    this.fx = new Effects(this.q.smoke, this.q.skids, sim.car.spec.comHeight);
+    this.car.root.add(this.fx.flames.group); scene.add(this.fx.world);
+    sim.onStep = () => this.fx.sample(sim.car, STEP);
     const sky = buildSky();
     scene.add(sky, this.city.group, this.car.root, ...(this.car.mirror ? [this.car.mirror] : []), new THREE.HemisphereLight('#6f8cc4', '#6b4c34', 1.9), this.sun, this.sun.target);
     if (this.q.shadows) {
@@ -57,10 +76,11 @@ export class Game {
       this.composer = new EffectComposer(gl, new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }));
       this.composer.addPass(new RenderPass(scene, cam));
       this.composer.addPass(new UnrealBloomPass(new THREE.Vector2(4, 4), 0.38, 0.55, 0.95));
+      if (this.q.speedBlur) this.composer.addPass((this.blur = new ShaderPass(SPEED_BLUR)));
       this.composer.addPass(new OutputPass());
     }
     cam.near = 0.12; cam.far = this.q.far + 600;
-    actions.reset = () => { sim.resetCar(); this.snapCamera(); };
+    actions.reset = () => { sim.resetCar(); this.fx.clear(); this.snapCamera(); };
     this.snapCamera();
     this.disposeSky = () => { sky.geometry.dispose(); (sky.material as THREE.Material).dispose(); };
   }
@@ -68,7 +88,7 @@ export class Game {
 
   private snapCamera() { this.camYaw = this.sim.car.yaw; this.camPos.set(Infinity, 0, 0); }
 
-  toStart() { this.sim.place(SPAWN.x, SPAWN.z, SPAWN.yaw); this.snapCamera(); this.menuTime = 0; }
+  toStart() { this.sim.place(SPAWN.x, SPAWN.z, SPAWN.yaw); this.sim.car.nitro = 1; this.sim.drift.total = 0; this.fx.clear(); this.snapCamera(); this.menuTime = 0; }
 
   frame(dt: number) {
     const s = useGame.getState(), { sim } = this;
@@ -88,15 +108,26 @@ export class Game {
 
     const hit = sim.car.takeImpact();
     if (hit > 2) this.shake = Math.min(1, this.shake + hit / 16);
+    if (hit > 1.6 && s.phase === 'driving') audio.crash(hit);
     this.shake *= 1 - damp(5, dt);
+    for (const e of sim.events.splice(0)) {
+      announce.id++; announce.good = e.type === 'banked'; announce.text = e.type === 'banked' ? `+${e.points.toLocaleString('en')}` : 'Drift lost';
+      if (e.type === 'banked') audio.bank();
+    }
+    if (moving) this.boost = this.fx.update(sim.car, dt, this.gl.domElement.height, this.cam.fov);
+    audio.update(sim.car, dt);
 
     this.updateCamera(dt, s.phase === 'menu', s.camera);
     this.updateLights();
 
     telemetry.speed = Math.abs(sim.car.speed); telemetry.rpm = sim.car.rpm; telemetry.gear = sim.car.gear;
-    telemetry.redline = sim.car.spec.redline;
+    telemetry.redline = sim.car.spec.redline; telemetry.nitro = sim.car.nitro; telemetry.boosting = sim.car.boosting;
+    const d = sim.drift, t = telemetry.drift;
+    t.points = d.points; t.multiplier = d.multiplier; t.window = d.window; t.angle = d.angle; t.active = d.active; t.total = d.total;
+    if (this.blur) { this.blur.uniforms.amount.value = s.phase === 'driving' ? this.boost * 0.13 + clamp((telemetry.speed - 45) / 40, 0, 1) * 0.05 : 0; this.blur.enabled = this.blur.uniforms.amount.value > 0.004; }
 
     if (this.composer) this.composer.render(dt); else this.gl.render(this.scene, this.cam);
+    this.fx.after();
   }
 
   private updateCamera(dt: number, menu: boolean, mode: keyof typeof RIGS) {
@@ -110,8 +141,10 @@ export class Game {
     this.camYaw += diff * damp(6.5, dt);
 
     const fresh = this.camPos.x === Infinity;
-    const back = rig.back + fast * 0.9, sin = Math.sin(this.camYaw), cos = Math.cos(this.camYaw);
-    const goal = new THREE.Vector3(pos.x - sin * back, pos.y + rig.up - 0.46, pos.z - cos * back);
+    // Nitro: the car surges ahead of the camera. Drift: swing wide to show the flank.
+    this.sway += (clamp(car.slip, -0.8, 0.8) * car.drift - this.sway) * damp(3.5, dt);
+    const back = rig.back + fast * 0.9 + this.boost * 0.7 + Math.abs(this.sway) * 0.7, sin = Math.sin(this.camYaw), cos = Math.cos(this.camYaw);
+    const goal = new THREE.Vector3(pos.x - sin * back + cos * this.sway * 1.1, pos.y + rig.up - 0.46, pos.z - cos * back - sin * this.sway * 1.1);
     const eye = new THREE.Vector3(pos.x, pos.y + 1.0, pos.z);
     const dir = goal.clone().sub(eye), dist = dir.length(); dir.divideScalar(dist || 1);
     const clear = sim.probe(eye, dir, dist + 0.4);
@@ -119,15 +152,15 @@ export class Game {
     if (fresh) this.camPos.copy(goal);
     else { this.camPos.x = goal.x; this.camPos.z = goal.z; this.camPos.y += (goal.y - this.camPos.y) * damp(12, dt); }
     this.look.set(pos.x + sin * rig.ahead, pos.y + rig.look - 0.3, pos.z + cos * rig.ahead);
-    let fov = rig.fov + fast * 17;
+    let fov = rig.fov + fast * 17 + this.boost * 11;
 
     const position = this.camPos.clone(), target = this.look.clone();
-    let bank = 0;
+    let bank = -this.sway * 0.045;
     if (mode === 'bonnet') {
       position.set(0, 0.62, 0.55).applyQuaternion(this.quat).add(pos);
       target.set(0, 0.45, 12).applyQuaternion(this.quat).add(pos);
       this.roll += (Math.asin(clamp(new THREE.Vector3(1, 0, 0).applyQuaternion(this.quat).y, -1, 1)) * 0.6 - this.roll) * damp(12, dt);
-      bank = this.roll;
+      bank += this.roll;
     }
 
     // Menu: slow showroom orbit, easing into the driving camera on start.
@@ -143,6 +176,7 @@ export class Game {
       const b = this.blend * this.blend * (3 - 2 * this.blend);
       position.lerp(orbit, b); target.lerp(at, b); fov = lerp(fov, narrow ? 62 : 42, b); bank *= 1 - b;
     }
+    if (this.boost > 0.05 && !menu) { const t = performance.now() / 1000, k = this.boost * 0.014; position.x += Math.sin(t * 57) * k; position.y += Math.sin(t * 73) * k; }
     if (this.shake > 0.01) {
       const k = this.shake * 0.16, t = performance.now() / 1000;
       position.x += Math.sin(t * 71) * k; position.y += Math.sin(t * 83 + 1) * k; position.z += Math.sin(t * 77 + 2) * k;
@@ -193,6 +227,7 @@ export class Game {
   }
 
   dispose() {
+    this.sim.onStep = null; this.fx.dispose(); this.blur?.dispose();
     this.city.dispose(); this.car.dispose(); this.env.dispose(); this.composer?.dispose(); this.disposeSky();
     this.sun.dispose(); this.scene.clear();
   }

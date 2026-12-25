@@ -28,6 +28,8 @@ function Settings({ back }: { back(): void }) {
   return (
     <section className="sheet scrolls">
       <h2>Settings</h2>
+      <fieldset><legend><label htmlFor="vol">Sound volume</label></legend>
+        <div className="slide"><input id="vol" type="range" min="0" max="1" step="0.05" value={s.volume} onChange={(e) => s.set({ volume: +e.target.value })} /><output>{Math.round(s.volume * 100)}%</output></div></fieldset>
       <Choice<QualityName> label="Graphics" value={s.quality} options={[['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]} onChange={(quality) => s.set({ quality })} />
       <fieldset><legend>Paint</legend><div className="paints">{PAINTS.map(([c, n]) => <button key={c} aria-label={n} aria-pressed={c === s.paint} style={{ background: c }} onClick={() => s.set({ paint: c })} />)}</div></fieldset>
       <Choice label="Livery" value={s.livery ? 'on' : 'off'} options={[['on', 'Shards'], ['off', 'Plain']]} onChange={(v) => s.set({ livery: v === 'on' })} />
@@ -41,14 +43,15 @@ function Settings({ back }: { back(): void }) {
   );
 }
 
-const KEYS = [['W or ↑', 'Accelerate'], ['S or ↓', 'Brake, then reverse'], ['A D or ← →', 'Steer'], ['Space', 'Handbrake'], ['C', 'Change camera'], ['R', 'Reset to the road'], ['Esc', 'Pause']];
+const KEYS = [['W or ↑', 'Accelerate'], ['S or ↓', 'Brake, then reverse'], ['A D or ← →', 'Steer'], ['Space', 'Handbrake'], ['Shift', 'Nitro'], ['C', 'Change camera'], ['R', 'Reset to the road'], ['Esc', 'Pause']];
 function Controls({ back }: { back(): void }) {
   return (
     <section className="sheet scrolls">
       <h2>Controls</h2>
       <dl>{KEYS.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+      <p>To drift, turn in with a tap of the handbrake and keep the throttle down. Steer into the bend for more angle, away for less, and lift off to finish. Link slides to raise the multiplier; hitting something loses the chain. Drifting and speed refill the nitro.</p>
       <p>On iPhone and iPad, steer with your left thumb and work the pedals with your right. Choose buttons, a wheel or tilt in Settings.</p>
-      <p>Game controllers work too: triggers for the pedals, A or Cross for the handbrake.</p>
+      <p>Game controllers work too: triggers for the pedals, A or Cross for the handbrake, B or Circle for nitro.</p>
       <button className="go small" onClick={back}>Done</button>
     </section>
   );
