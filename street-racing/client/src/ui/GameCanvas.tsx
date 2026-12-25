@@ -9,14 +9,20 @@ export const current: { game: Game | null } = { game: null };
 
 function World({ sim }: { sim: Simulation }) {
   const { gl, scene, camera } = useThree();
-  const quality = useGame((s) => s.quality);
+  const quality = useGame((s) => s.quality), time = useGame((s) => s.time), weather = useGame((s) => s.weather), launch = useGame((s) => s.launch);
   const game = useRef<Game | null>(null);
   useEffect(() => {
-    const g = new Game(sim, gl, scene, camera as PerspectiveCamera, quality);
+    const g = new Game(sim, gl, scene, camera as PerspectiveCamera, quality, time, weather);
     game.current = current.game = g;
-    if (useGame.getState().phase === 'loading') useGame.getState().set({ phase: 'menu' });
     return () => { game.current = current.game = null; g.dispose(); };
-  }, [sim, gl, scene, camera, quality]);
+  }, [sim, gl, scene, camera, quality, time, weather]);
+  // Runs once the city and sky asked for are both on screen.
+  useEffect(() => {
+    const s = useGame.getState(), g = game.current;
+    if (s.phase !== 'loading' || !g || sim.city.spec.id !== s.city) return;
+    if (s.setup) g.startRace(s.setup); else g.toStart();
+    s.set({ phase: s.after });
+  }, [sim, quality, time, weather, launch]);
   // Priority 1: the game renders the frame itself.
   useFrame((_, dt) => game.current?.frame(dt), 1);
   return null;

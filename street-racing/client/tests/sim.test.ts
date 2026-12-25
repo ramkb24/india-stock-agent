@@ -1,8 +1,9 @@
 import { beforeEach, expect, it } from 'vitest';
-import { RING, generateCity, roundedRectDistance } from '../src/sim/city';
+import { CITIES, generateCity, roundedRectDistance } from '../src/sim/city';
 import { STEP, Simulation } from '../src/sim/simulation';
 import { NO_INPUT, type DriveInput } from '../src/sim/vehicle';
 
+const ring = CITIES.harbour.ring;
 let sim: Simulation;
 beforeEach(async () => { sim = await Simulation.create(); });
 const run = (s: number, i: Partial<DriveInput>, each?: () => void) => {
@@ -79,7 +80,7 @@ it('never escapes the city or goes through the ground under random driving', () 
     const p = pos();
     expect(Number.isFinite(p.x + p.y + p.z)).toBe(true);
     expect(p.y).toBeGreaterThan(0); expect(p.y).toBeLessThan(6);
-    expect(roundedRectDistance(p.x, p.z, RING.half, RING.radius)).toBeLessThan(RING.width / 2 + 1);
+    expect(roundedRectDistance(p.x, p.z, ring.half, ring.radius)).toBeLessThan(ring.width / 2 + 1);
     if (Math.abs(sim.car.speed) < 1 || sim.car.upright < 0.5) { sim.resetCar(); resets++; }
   }
   console.log('resets', resets);
@@ -89,7 +90,7 @@ it('survives a head-on wall hit at speed', () => {
   sim.place(600, 200, Math.PI / 2);
   sim.car.body.setLinvel({ x: 70, y: 0, z: 0 }, true);
   run(2, { throttle: 1 });
-  expect(pos().x).toBeLessThan(RING.half + RING.width / 2 + 1);
+  expect(pos().x).toBeLessThan(ring.half + ring.width / 2 + 1);
   expect(sim.car.takeImpact()).toBeGreaterThan(5);
 });
 

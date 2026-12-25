@@ -14,52 +14,6 @@ function texture(c: HTMLCanvasElement, repeat = true, srgb = true) {
   return t;
 }
 
-/** Facades tile 16 bays by 16 floors; geometry UVs count bays and floors. */
-export const BAYS = 16;
-export interface FacadeStyle { bay: number; floor: number }
-export const FACADES: FacadeStyle[] = [{ bay: 1.9, floor: 3.9 }, { bay: 3.4, floor: 3.7 }, { bay: 3.0, floor: 3.3 }, { bay: 5.5, floor: 4.5 }];
-
-export function facadeTextures(style: number) {
-  const S = 1024, n = BAYS, u = S / n;
-  const [c, g] = canvas(S, S), [e, h] = canvas(S, S);
-  const r = rng(90 + style);
-  const wall = ['#26313d', '#5a5550', '#6b5345', '#4c5357'][style];
-  g.fillStyle = wall; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 9000; i++) { // grain
-    g.fillStyle = `rgba(${r() < 0.5 ? '0,0,0' : '255,255,255'},${r() * 0.05})`;
-    g.fillRect(r() * S, r() * S, 1 + r() * 5, 1 + r() * 14);
-  }
-  h.fillStyle = '#000'; h.fillRect(0, 0, S, S);
-  const warm = ['#ffd9a0', '#ffc27a', '#ffe9c9', '#ffb765'], cool = ['#d6ecff', '#b9dcff', '#eef6ff'];
-  for (let y = 0; y < n; y++) {
-    const floorLit = r() < (style === 0 ? 0.24 : 0.05); // whole office floors left on
-    for (let x = 0; x < n; x++) {
-      const px = x * u, py = y * u;
-      const [mx, my, mw, mh] = style === 0 ? [2, 5, u - 4, u - 9] : style === 1 ? [10, 12, u - 20, u - 22]
-        : style === 2 ? [17, 13, u - 34, u - 27] : [5, 12, u - 10, 22];
-      if (style === 3 && y % 2) continue;
-      const lit = floorLit ? r() < 0.85 : r() < [0.13, 0.22, 0.27, 0.1][style];
-      const grad = g.createLinearGradient(0, py + my, 0, py + my + mh);
-      grad.addColorStop(0, '#20303f'); grad.addColorStop(1, '#0c131b');
-      g.fillStyle = '#0b0f14'; g.fillRect(px + mx - 2, py + my - 2, mw + 4, mh + 4);
-      g.fillStyle = grad; g.fillRect(px + mx, py + my, mw, mh);
-      if (style !== 0) { g.fillStyle = 'rgba(255,255,255,.13)'; g.fillRect(px + mx - 3, py + my + mh + 2, mw + 6, 3); }
-      if (lit) {
-        const set = (style === 0 ? r() < 0.65 : r() < 0.15) ? cool : warm;
-        const col = set[Math.floor(r() * set.length)];
-        h.globalAlpha = 0.35 + r() * 0.65; h.fillStyle = col; h.fillRect(px + mx, py + my, mw, mh);
-        h.globalAlpha = 0.55; h.fillStyle = '#000';
-        if (r() < 0.45) h.fillRect(px + mx, py + my, mw, mh * (0.2 + r() * 0.5)); // blinds
-        else { h.fillRect(px + mx + r() * mw * 0.6, py + my + mh * 0.55, mw * 0.25, mh * 0.45); }
-        h.globalAlpha = 1;
-      }
-      g.fillStyle = 'rgba(0,0,0,.55)';
-      if (style !== 3) g.fillRect(px + u / 2 - 1, py + my, 2, mh);
-    }
-  }
-  return { map: texture(c), emissiveMap: texture(e) };
-}
-
 /** Eight shopfronts side by side. */
 export function shopTextures() {
   const W = 2048, H = 256;

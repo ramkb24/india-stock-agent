@@ -23,19 +23,36 @@
 - [x] Synthesised engine, turbo, gear, tyre, wind, nitro and crash sound
 - [x] Stability control in grip driving
 
+## Phase 3: racing, cities and skies (built, awaiting real-device test)
+
+- [x] Races against up to five computer drivers on the same physics: Rookie, Pro, Legend
+- [x] Three-round tournament with points
+- [x] Laps, positions, lap times, countdown, wrong-way warning, results
+- [x] Turn guidance: left/right sign with distance, boards at corners, road arrows coloured by braking needed, spoken calls
+- [x] Lap map with every car and the next corner
+- [x] Three cities, seven circuits
+- [x] Colliding galaxies, dusk, day, eclipse; clear, rain, snow, with grip to match
+- [x] Buildings with traced rooms behind the glass, balconies, cornices, awnings, roof plant
+- [x] Original music per city, commentary from the device's voice, rival engines, metallic crashes
+- [x] Rooms by code for up to four: lobby, ready, host start, live cars, shared results, rematch, leaver handling
+- [x] Vibration on phones that allow it and on controllers that support it
+- [ ] Rooms tried between two real devices
+
 ## Known gaps
 
 - Tested only in desktop Chromium with software rendering, using emulated touch. Safari and real frame rates are unverified.
-- Sound was checked by signal measurement only; nobody has judged it by ear yet.
-- The ground is flat: no hills, bridges or tunnels (Phase 4).
-- Street lights and shops are scenery; there are no traffic signals or traffic (Phase 4).
+- Rooms were tested with two browser pages and a stand-in for the room service, not the real one.
+- Rooms have no referee: results are what each device reports. Reloading mid-race drops you from that race.
+- In a room, bumping a friend's car feels like hitting something solid, because each device moves only its own car.
+- iPad and iPhone browsers offer no vibration, and iPads have no motor for it.
+- Sound was checked by signal measurement only; nobody has judged it by ear yet. Commentary depends on the voices installed.
+- The ground is flat: no hills, bridges or tunnels. No traffic or police.
 - No cockpit camera or visible crash damage yet.
 - The JavaScript is about 2 MB compressed, mostly the physics engine.
 
 ## Remaining phases
 
-- [ ] 3 Multiplayer: room codes, lobby, live two-player racing, rematch, reconnection
-- [ ] 4 City and traffic: elevation, highways, tunnels, bridges, traffic, AI opponents, minimap
-- [ ] 5 Modes: circuit, sprint, time trial, drift, police
+- [ ] 4 Server-checked multiplayer and reconnection to a running race
+- [ ] 5 Elevation, highways, tunnels, bridges, traffic, police, drift and time-trial modes
 - [ ] 6 Garage: more cars, parts, upgrades, progression
-- [ ] 7 Polish: weather, day and night, offline install, production deployment
+- [ ] 7 Offline install, production deployment

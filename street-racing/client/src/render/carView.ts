@@ -135,8 +135,8 @@ const range = (a: number, b: number, n: number) => Array.from({ length: n + 1 },
 
 /** Original graphic, evaluated in model space so it wraps the body without UVs. */
 const LIVERY = `#include <common>
-varying vec3 vP; uniform float livery;
-float lh(vec2 p){ return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
+varying vec3 vP; uniform float livery, seed;
+float lh(vec2 p){ p += seed; return fract(sin(dot(p, vec2(41.3, 289.1))) * 43758.5453); }
 vec3 paintJob(vec3 base, vec3 p) {
   float side = p.x > 0.0 ? 1.0 : 2.0;
   float s = p.z + p.y * 0.9;                                  // raked forward
@@ -148,43 +148,15 @@ vec3 paintJob(vec3 base, vec3 p) {
   float flank = step(0.6, abs(p.x)) * step(p.y, 0.86);
   float spine = step(abs(p.x - 0.23), 0.085) + step(abs(p.x - 0.07), 0.02);
   float top = step(0.45, p.y) * (1.0 - flank);
-  vec3 white = vec3(0.78, 0.79, 0.8), red = vec3(0.78, 0.035, 0.03);
+  vec3 white = mix(vec3(0.78, 0.79, 0.8), vec3(0.03), step(2.5, seed)), red = seed < 0.5 ? vec3(0.78,0.035,0.03) : seed < 1.5 ? vec3(0.02,0.42,0.62) : seed < 2.5 ? vec3(0.95,0.52,0.02) : seed < 3.5 ? vec3(0.75,0.78,0.80) : vec3(0.05,0.55,0.25);
   vec3 c = mix(base, white, shard);
   c = mix(c, red, clamp(step(0.86, lh(floor(cell) * 1.7 + 3.0)) * shard + band * flank + spine * top, 0.0, 1.0));
   return mix(base, c, livery);
 }`;
 
-export interface CarView {
-  root: THREE.Group;
-  update(car: Vehicle, dt: number): void;
-  /** Upside-down twin seen through the wet road; add it to the scene beside `root`. */
-  mirror: THREE.Group | null;
-  setPaint(color: string, livery: boolean): void;
-  dispose(): void;
-}
-
-export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec']): CarView {
-  const mats = {
-    paint: q.physicalPaint
-      ? new THREE.MeshPhysicalMaterial({ color: '#23272d', metalness: 0.55, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.05, envMap: env, envMapIntensity: 1.15 })
-      : new THREE.MeshStandardMaterial({ color: '#23272d', metalness: 0.3, roughness: 0.25, envMap: env, envMapIntensity: 1.5 }),
-    glass: new THREE.MeshStandardMaterial({ color: '#05080b', metalness: 0.4, roughness: 0.06, envMap: env, envMapIntensity: 1.6 }),
-    black: new THREE.MeshStandardMaterial({ color: '#0c0d0f', metalness: 0.2, roughness: 0.55, envMap: env, envMapIntensity: 0.7 }),
-    metal: new THREE.MeshStandardMaterial({ color: '#9aa0a6', metalness: 1, roughness: 0.28, envMap: env, envMapIntensity: 1.5 }),
-    rim: new THREE.MeshStandardMaterial({ color: '#3b3f44', metalness: 0.9, roughness: 0.32, envMap: env, envMapIntensity: 1.7 }),
-    tyre: new THREE.MeshStandardMaterial({ color: '#0f1011', roughness: 0.92 }),
-    caliper: new THREE.MeshStandardMaterial({ color: '#e6b51e', roughness: 0.4 }),
-    head: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.75, 3) }),
-    tail: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.3, 0.05, 0.03) }),
-    reverse: new THREE.MeshBasicMaterial({ color: '#22252a' }),
-  };
-  const livery = { value: 1 };
-  mats.paint.onBeforeCompile = (sh) => {
-    sh.uniforms.livery = livery;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', LIVERY).replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = paintJob(diffuseColor.rgb, vP);');
-  };
-  type MatName = keyof typeof mats;
+type MatName = 'paint' | 'glass' | 'black' | 'metal' | 'rim' | 'tyre' | 'caliper' | 'head' | 'tail' | 'reverse';
+let MODEL: Partial<Record<MatName, THREE.BufferGeometry>> | null = null; // built once, shared by every car
+function shellParts() {
   const parts: Partial<Record<MatName, THREE.BufferGeometry[]>> = {};
   const put = (m: MatName, ...g: THREE.BufferGeometry[]) => (parts[m] ??= []).push(...g);
 
@@ -245,15 +217,47 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec']):
     g.scale(-1, 1, 1); // seen from inside
     return strip(g.translate(s * 0.75, WHEEL_Y, a));
   }), box(1.0, 0.24, 0.8, 0, 0.44, a));
+  return Object.fromEntries(Object.entries(parts).map(([k, list]) => [k, mergeGeometries(list!.map((x) => { x.deleteAttribute('uv'); return x.index ? x.toNonIndexed() : x; }))!])) as Partial<Record<MatName, THREE.BufferGeometry>>;
+}
+
+export interface CarView {
+  root: THREE.Group;
+  update(car: Vehicle, dt: number): void;
+  /** Upside-down twin seen through the wet road; add it to the scene beside `root`. */
+  mirror: THREE.Group | null;
+  setPaint(color: string, livery: boolean): void;
+  dispose(): void;
+}
+
+export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec'], opts: { hero: boolean; reflect: boolean; lights: number; seed?: number } = { hero: true, reflect: true, lights: 1 }): CarView {
+  const mats = {
+    paint: q.physicalPaint && opts.hero
+      ? new THREE.MeshPhysicalMaterial({ color: '#23272d', metalness: 0.55, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.05, envMap: env, envMapIntensity: 1.15 })
+      : new THREE.MeshStandardMaterial({ color: '#23272d', metalness: 0.3, roughness: 0.25, envMap: env, envMapIntensity: 1.5 }),
+    glass: new THREE.MeshStandardMaterial({ color: '#05080b', metalness: 0.4, roughness: 0.06, envMap: env, envMapIntensity: 1.6 }),
+    black: new THREE.MeshStandardMaterial({ color: '#0c0d0f', metalness: 0.2, roughness: 0.55, envMap: env, envMapIntensity: 0.7 }),
+    metal: new THREE.MeshStandardMaterial({ color: '#9aa0a6', metalness: 1, roughness: 0.28, envMap: env, envMapIntensity: 1.5 }),
+    rim: new THREE.MeshStandardMaterial({ color: '#3b3f44', metalness: 0.9, roughness: 0.32, envMap: env, envMapIntensity: 1.7 }),
+    tyre: new THREE.MeshStandardMaterial({ color: '#0f1011', roughness: 0.92 }),
+    caliper: new THREE.MeshStandardMaterial({ color: '#e6b51e', roughness: 0.4 }),
+    head: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.75, 3) }),
+    tail: new THREE.MeshBasicMaterial({ color: new THREE.Color(1.3, 0.05, 0.03) }),
+    reverse: new THREE.MeshBasicMaterial({ color: '#22252a' }),
+  };
+  const livery = { value: 1 }, seed = { value: opts.seed ?? 0 };
+  mats.paint.onBeforeCompile = (sh) => {
+    sh.uniforms.livery = livery; sh.uniforms.seed = seed;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvP = position;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', LIVERY).replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = paintJob(diffuseColor.rgb, vP);');
+  };
+  const model = (MODEL ??= shellParts());
   mats.black.side = THREE.DoubleSide;
 
   const root = new THREE.Group(), shellGroup = new THREE.Group();
   shellGroup.position.y = -spec.comHeight;
   root.add(shellGroup);
   const geos: THREE.BufferGeometry[] = [];
-  for (const [k, list] of Object.entries(parts)) {
-    const g = mergeGeometries(list!.map((x) => { x.deleteAttribute('uv'); return x.index ? x.toNonIndexed() : x; }))!;
-    geos.push(g);
+  for (const [k, g] of Object.entries(model)) {
     const m = new THREE.Mesh(g, mats[k as MatName]);
     m.castShadow = k === 'paint' || k === 'black' || k === 'glass';
     shellGroup.add(m);
@@ -290,7 +294,7 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec']):
   });
 
   let mirror: THREE.Group | null = null, twin: THREE.Object3D | null = null;
-  if (q.reflections) {
+  if (opts.reflect) {
     mirror = new THREE.Group(); mirror.scale.y = -1;
     twin = root.clone(true); twin.traverse((o) => { o.castShadow = false; o.renderOrder = -2; }); mirror.add(twin);
   }
@@ -308,7 +312,9 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec']):
   blob.renderOrder = 3; root.add(blob);
   const beam = new THREE.SpotLight('#e8f0ff', 420, 75, 0.52, 0.7, 1.5);
   beam.position.set(0, 0.25, 1.9); beam.target.position.set(0, -0.75, 16);
-  root.add(beam, beam.target);
+  beam.intensity = 420 * opts.lights;
+  if (opts.hero && opts.lights) root.add(beam, beam.target);
+  for (const h of heads) h.visible = opts.lights > 0;
 
   // Tail lamps smeared down the wet road behind the car
   const smearG = new THREE.PlaneGeometry(0.75, 5.2).rotateX(-Math.PI / 2); geos.push(smearG);
@@ -332,7 +338,7 @@ export function buildCar(q: Quality, env: THREE.Texture, spec: Vehicle['spec']):
         ground += (s.local.y - s.length - spec.wheelRadius) / 4;
       });
       blob.position.y = ground + 0.03;
-      for (const m of smears) { m.position.y = ground + 0.04; m.material.opacity = 0.42 + brakeGlow * 0.58; }
+      for (const m of smears) { m.visible = opts.lights > 0; m.position.y = ground + 0.04; m.material.opacity = 0.42 + brakeGlow * 0.58; }
       if (twin) {
         twin.position.copy(root.position); twin.quaternion.copy(root.quaternion);
         wheels.forEach((w, i) => {

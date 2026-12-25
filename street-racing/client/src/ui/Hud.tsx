@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
-import { announce, telemetry } from '../render/game';
+import { TOUR } from '../game/session';
+import { MiniMap } from './MiniMap';
+import { announce, clockText, telemetry } from '../render/game';
 import { nextCamera, togglePause, actions } from '../input/controls';
 import { useGame } from '../store';
 
@@ -12,10 +14,12 @@ const arc = (r: number, a: number, b: number) => {
 const MAX = 9000, NR = 98, NARC = (Math.PI * NR * SWEEP) / 180;
 
 export function Hud() {
+  const setup = useGame((s) => s.setup), tour = useGame((s) => s.tour);
   const { units, showFps, touch } = useGame();
   const speed = useRef<HTMLSpanElement>(null), gear = useRef<HTMLSpanElement>(null), rev = useRef<SVGPathElement>(null);
   const tank = useRef<SVGPathElement>(null), drift = useRef<HTMLDivElement>(null), pts = useRef<HTMLSpanElement>(null), mult = useRef<HTMLSpanElement>(null), bar = useRef<HTMLElement>(null), call = useRef<HTMLParagraphElement>(null), total = useRef<HTMLSpanElement>(null);
   const box = useRef<HTMLDivElement>(null), fps = useRef<HTMLSpanElement>(null);
+  const sign = useRef<HTMLDivElement>(null), metres = useRef<HTMLSpanElement>(null), kind = useRef<HTMLSpanElement>(null), place = useRef<HTMLSpanElement>(null), lap = useRef<HTMLSpanElement>(null), time = useRef<HTMLSpanElement>(null), best = useRef<HTMLSpanElement>(null), count = useRef<HTMLDivElement>(null), wrong = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     let id = 0, seen = announce.id;
     const tick = () => {
@@ -27,6 +31,17 @@ export function Hud() {
       box.current?.classList.toggle('hot', t.rpm > t.redline * 0.9);
       tank.current?.setAttribute('stroke-dasharray', `${(NARC * t.nitro).toFixed(1)} 999`);
       box.current?.classList.toggle('boost', t.boosting);
+      const r = t.race;
+      if (r && sign.current && place.current && lap.current && time.current && count.current && wrong.current) {
+        const T = r.turn, on = r.clock > -4.2 && !r.done && T.distance < Math.max(90, t.speed * 4.5), m = Math.round(T.distance / 10) * 10, away = units === 'mph' ? `${Math.round((T.distance * 3.281) / 25) * 25} ft` : `${m} m`;
+        sign.current.className = `turn ${T.dir > 0 ? 'right' : 'left'}${on ? ' show' : ''}${T.tight ? ' tight' : ''}${T.distance < Math.max(40, t.speed * 1.8) ? ' now' : ''}`;
+        metres.current!.textContent = T.inside ? 'Now' : away; kind.current!.textContent = `${T.tight ? 'Sharp' : 'Long'} ${T.dir > 0 ? 'right' : 'left'}`;
+        place.current.textContent = `${r.place}/${r.field}`; lap.current.textContent = `Lap ${r.lap}/${r.laps}`; time.current.textContent = clockText(r.clock > 0 ? r.lapTime : 0);
+        if (best.current) best.current.textContent = r.best ? `Best ${clockText(r.best)}` : '';
+        const c = r.waiting ? 'Waiting for the other drivers' : r.clock < 0 && r.clock > -3 ? String(Math.ceil(-r.clock)) : '';
+        if (count.current.textContent !== c) { count.current.textContent = c; count.current.className = 'count'; void count.current.offsetWidth; count.current.className = r.waiting ? 'count wait' : 'count hit'; }
+        wrong.current.classList.toggle('show', r.wrong);
+      }
       const d = t.drift, show = d.points > 40;
       drift.current?.classList.toggle('show', show);
       if (show && pts.current && mult.current && bar.current) {
@@ -50,6 +65,12 @@ export function Hud() {
         <button onClick={nextCamera} aria-label="Change camera"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z" /><circle cx="12" cy="13" r="3.6" /></svg></button>
         <button onClick={() => actions.reset()} aria-label="Reset car to road"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 1 0 2.3-5.2M5 4v4h4" /></svg></button>
       </div>
+      {setup && <>
+        <div className="turn" ref={sign}><svg viewBox="0 0 64 48" aria-hidden><path d="M8 44V26a10 10 0 0 1 10-10h34M40 4l12 12-12 12" /></svg><span className="m" ref={metres} /><span className="k" ref={kind} /></div>
+        <div className="race"><span className="place" ref={place} /><span className="lap" ref={lap} /><span ref={time} /><span className="best" ref={best} />{setup.mode === 'tour' && tour && <span className="best">Round {tour.round + 1} of {TOUR.length}</span>}</div>
+        <div className="count" ref={count} role="status" /><p className="wrong" ref={wrong}>Wrong way</p>
+      </>}
+      <MiniMap />
       {showFps && <span className="fps" ref={fps} />}
       <div className="drift" ref={drift}><span ref={pts} /><span className="x" ref={mult} /><i><b ref={bar} /></i></div>
       <p className="call" ref={call} role="status" />

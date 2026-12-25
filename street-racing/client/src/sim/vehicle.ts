@@ -75,6 +75,7 @@ export class Vehicle {
   shifts = 0;              // counts gear changes, so sound can react to each one
   private lastHeading = 0;
   private armed = 0;       // time left to turn a handbrake flick into a drift
+  grip = 1;                // road surface: 1 dry, less when wet or snowy
   jolt = 0;                // velocity change over the last step, m/s
   private shiftTimer = 0;
   private steerInput = 0;
@@ -155,14 +156,18 @@ export class Vehicle {
     return (input.throttle * this.torqueAt(this.rpm) * 0.88 * this.ratio(this.gear)) / s.wheelRadius + engineBrake;
   }
 
+  steerLimit() {
+    const v = Math.abs(this.speed);
+    return Math.min(0.62, Math.atan((this.spec.frontAxle + this.spec.rearAxle) * 11.5 / Math.max(v * v, 1)) + 0.13);
+  }
+
   private updateSteering(input: DriveInput, dt: number, vel: V3, fwd: V3, left: V3) {
-    const s = this.spec;
     const v = Math.abs(this.speed);
     // Digital keys and thumbs are eased; unwinding is quicker than winding on.
     const winding = Math.abs(input.steer) > Math.abs(this.steerInput) && input.steer * this.steerInput >= 0;
     this.steerInput = approach(this.steerInput, input.steer, dt * (winding ? 4.2 - Math.min(1.8, v * 0.03) : 7));
     // Limit lock to what the front tyres can use at this speed.
-    const limit = Math.min(0.62, Math.atan((s.frontAxle + s.rearAxle) * 11.5 / Math.max(v * v, 1)) + 0.13);
+    const limit = this.steerLimit();
     let target = this.steerInput * limit;
     // Caster: front wheels trail toward the direction of travel, which makes slides catchable.
     if (this.speed > 4) target += clamp(Math.atan2(-dot(vel, left), Math.max(dot(vel, fwd), 1)), -0.6, 0.6) * (0.6 + 0.35 * this.drift);
@@ -264,7 +269,7 @@ export class Vehicle {
       const pv = add(vel, cross(ang, r));
       const vLong = dot(pv, dir), vLat = dot(pv, side);
 
-      const mu = (w.front ? s.gripFront : s.gripRear) * (1 - 0.000012 * Math.max(0, w.load - 3400));
+      const mu = this.grip * (w.front ? s.gripFront : s.gripRear) * (1 - 0.000012 * Math.max(0, w.load - 3400));
       const max = mu * w.load;
       const share = s.mass / 4;
 
@@ -317,6 +322,17 @@ export class Vehicle {
       body.applyTorqueImpulse(scale(ang, -900 * dt), true);
     }
   }
+
+  /** Hands the body to the network: it follows positions sent by its owner but still bumps local cars. */
+  makeRemote() { this.body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true); }
+  /** Animates a networked car from what its owner reported. */
+  puppet(speed: number, steer: number, flags: number, dt: number) {
+    this.speed = speed; this.steerAngle += (steer - this.steerAngle) * Math.min(1, dt * 12);
+    this.braking = !!(flags & 1); this.boosting = !!(flags & 2); this.gear = speed < -1 ? -1 : 1 + Math.min(5, Math.floor(Math.abs(speed) / 14));
+    this.rpm = 2200 + ((Math.abs(speed) / 14) % 1) * 4800; this.throttle = this.braking ? 0 : 0.8;
+    for (const w of this.wheels) { w.spin = speed / this.spec.wheelRadius; w.length = this.spec.springRest - 0.08; w.slide = 0; }
+  }
+  remove() { this.world.removeRigidBody(this.body); }
 
   get upright() { return rotate(this.body.rotation(), v3(0, 1, 0)).y; }
   get yaw() { const f = rotate(this.body.rotation(), v3(0, 0, 1)); return Math.atan2(f.x, f.z); }
